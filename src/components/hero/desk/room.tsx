@@ -181,8 +181,44 @@ type ShelfProps = {
 /* click-on stutter for the flashlight, sampled every 60ms */
 const TORCH_FLICKER = [0, 1, 0.1, 0.8, 0.25, 1];
 
+/*
+ * A box whose faces (+x, -x, +y, -y, +z, -z) are drawn with `slots[face]`.
+ * Faces sharing a slot form one group, so one draw call: a plain BoxGeometry
+ * draws all six faces separately, even when they share a material.
+ */
+function slottedBox(w: number, h: number, d: number, slots: readonly number[]) {
+  const box = new THREE.BoxGeometry(w, h, d);
+  const index = box.index!.array;
+  const order: number[] = [];
+  box.clearGroups();
+  for (let slot = 0, start = 0; slot <= Math.max(...slots); slot++) {
+    slots.forEach((s, face) => {
+      if (s === slot) for (let k = 0; k < 6; k++) order.push(index[face * 6 + k]);
+    });
+    box.addGroup(start, order.length - start, slot);
+    start = order.length;
+  }
+  box.setIndex(order);
+  return box;
+}
+
+function useSlottedBox(w: number, h: number, d: number, slots: readonly number[]) {
+  const [a, b, c, e, f, g] = slots;
+  const geometry = useMemo(() => slottedBox(w, h, d, [a, b, c, e, f, g]), [w, h, d, a, b, c, e, f, g]);
+  useEffect(() => () => geometry.dispose(), [geometry]);
+  return geometry;
+}
+
+/* face slots: the pages' right-hand side, the spine's printed face, the cover's front and inside */
+const PAGES_SLOTS = [0, 0, 0, 0, 1, 0] as const;
+const SPINE_SLOTS = [0, 1, 0, 0, 0, 0] as const;
+const COVER_SLOTS = [0, 0, 0, 0, 1, 2] as const;
+
 function Book({ tex, edge, index, h, t }: { tex: BookTextures["books"][number]; edge: THREE.Texture; index: number; h: number; t: number }) {
   const cloth = <meshStandardMaterial color={tex.color} roughness={0.85} />;
+  const pages = useSlottedBox(BOOK_W - 0.1, h - 0.14, t - COVER * 2, PAGES_SLOTS);
+  const spine = useSlottedBox(0.06, h, t, SPINE_SLOTS);
+  const cover = useSlottedBox(BOOK_W, h, COVER, COVER_SLOTS);
   return (
     <>
       {/* back cover */}
@@ -190,36 +226,22 @@ function Book({ tex, edge, index, h, t }: { tex: BookTextures["books"][number]; 
         <boxGeometry args={[BOOK_W, h, COVER]} />
         {cloth}
       </mesh>
-      {/* text block; +z face is the right-hand page */}
-      <mesh position={[(BOOK_W - 0.1) / 2 + 0.04, 0, 0]} castShadow receiveShadow>
-        <boxGeometry args={[BOOK_W - 0.1, h - 0.14, t - COVER * 2]} />
+      {/* text block; +z face is the right-hand page. The covers already outline its shadow. */}
+      <mesh position={[(BOOK_W - 0.1) / 2 + 0.04, 0, 0]} geometry={pages} receiveShadow>
         <meshStandardMaterial attach="material-0" map={edge} roughness={0.95} />
-        <meshStandardMaterial attach="material-1" map={edge} roughness={0.95} />
-        <meshStandardMaterial attach="material-2" map={edge} roughness={0.95} />
-        <meshStandardMaterial attach="material-3" map={edge} roughness={0.95} />
-        <meshStandardMaterial attach="material-4" map={tex.right} roughness={0.9} />
-        <meshStandardMaterial attach="material-5" map={edge} roughness={0.95} />
+        <meshStandardMaterial attach="material-1" map={tex.right} roughness={0.9} />
       </mesh>
       {/* spine */}
-      <mesh position={[-0.03, 0, 0]} castShadow receiveShadow>
-        <boxGeometry args={[0.06, h, t]} />
+      <mesh position={[-0.03, 0, 0]} geometry={spine} castShadow receiveShadow>
         <meshStandardMaterial attach="material-0" color={tex.color} roughness={0.85} />
         <meshStandardMaterial attach="material-1" map={tex.spine} roughness={0.8} />
-        <meshStandardMaterial attach="material-2" color={tex.color} roughness={0.85} />
-        <meshStandardMaterial attach="material-3" color={tex.color} roughness={0.85} />
-        <meshStandardMaterial attach="material-4" color={tex.color} roughness={0.85} />
-        <meshStandardMaterial attach="material-5" color={tex.color} roughness={0.85} />
       </mesh>
       {/* front cover, hinged on the spine */}
       <group name={`cover-${index}`} position={[0, 0, t / 2]}>
-        <mesh position={[BOOK_W / 2, 0, -COVER / 2]} castShadow receiveShadow>
-          <boxGeometry args={[BOOK_W, h, COVER]} />
+        <mesh position={[BOOK_W / 2, 0, -COVER / 2]} geometry={cover} castShadow receiveShadow>
           <meshStandardMaterial attach="material-0" color={tex.color} roughness={0.85} />
-          <meshStandardMaterial attach="material-1" color={tex.color} roughness={0.85} />
-          <meshStandardMaterial attach="material-2" color={tex.color} roughness={0.85} />
-          <meshStandardMaterial attach="material-3" color={tex.color} roughness={0.85} />
-          <meshStandardMaterial attach="material-4" map={tex.cover} roughness={0.85} />
-          <meshStandardMaterial attach="material-5" map={tex.left} roughness={0.9} />
+          <meshStandardMaterial attach="material-1" map={tex.cover} roughness={0.85} />
+          <meshStandardMaterial attach="material-2" map={tex.left} roughness={0.9} />
         </mesh>
       </group>
     </>
