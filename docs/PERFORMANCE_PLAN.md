@@ -77,6 +77,26 @@ For comparison, a comfortable budget on mid-range mobile is roughly **100–250 
 
 Deferred to Phase 4: unmounting the aquarium, monitor and pinboard outside their views.
 
+**Phase 3 done** (uncommitted), same machine, production build, warm cache, two runs each:
+
+| | Before | After |
+|---|---|---|
+| Desk ready | ~4.0 s | **3.3–3.5 s** |
+| Main-thread long tasks during startup | ~2.8 s, worst 850 ms | **~1.8 s, worst ~500 ms** |
+| First visible frame | ~550–750 ms (shaders compiled on the spot) | **~45 ms** |
+
+What changed:
+- Nothing is drawn while the loader covers the canvas (`RenderGate`). Frame logic still runs, so the camera and desk are settled at the reveal.
+- `warmScene` uploads textures in 8 ms slices, compiles every material in parallel *including hidden objects* (three's `compileAsync` skips invisible ones, and those used to compile synchronously on the first frame), then draws one hidden frame for the shadow-pass depth shaders.
+- The wall, shelf and aquarium mount one task apart instead of in one ~700 ms React commit.
+- The four foliage shadow textures paint after mount, one per task, at 512 px instead of 1024 px.
+
+Still left, and where it moves to:
+- One ~450–600 ms upload of the camera model's diffuse texture (1024² sRGB with runtime mipmap generation). **Phase 5**: KTX2 textures ship precomputed mipmaps.
+- A ~450–550 ms hidden warm frame compiling the shadow depth shaders. three can't compile those in parallel; trimming `castShadow` variety (**Phase 4**) shrinks it.
+- Moving canvas painting to an `OffscreenCanvas` worker wasn't needed: painting is no longer among the large blocks.
+- In a background tab the desk waits until the tab is shown. R3F sizes the canvas through a `ResizeObserver`, which browsers pause for hidden tabs. This happened before Phase 3 too.
+
 ## 3. The plan
 
 Ordered by **impact on low-end devices ÷ effort**. Each phase is shippable on its own; measure after each one (see §5).
