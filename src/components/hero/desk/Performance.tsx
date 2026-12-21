@@ -1,6 +1,6 @@
 "use client";
 
-import { useFrame } from "@react-three/fiber";
+import { useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 
@@ -74,9 +74,165 @@ export function ComparisonProbe({ paused }: { paused: boolean }) {
   return null;
 }
 
-/** Preserve full shadows on fast devices; budget just the sun on slower ones. */
-export function ShadowBudget({ balanced }: { balanced: boolean }) {
-  const elapsed = useRef(0);
+/**
+ * A best guess, before the first frame, at whether this device should start on
+ * the lighter budget: few cores, little memory, data saver, or a phone-sized
+ * touch screen. The frame-rate monitor can still lift it once it has measured.
+ */
+export function detectLowEnd(): boolean {
+  const nav = navigator as Navigator & { deviceMemory?: number; connection?: { saveData?: boolean } };
+  const cores = nav.hardwareConcurrency || 8;
+  const memory = nav.deviceMemory ?? 8;
+  const phone = matchMedia("(pointer: coarse)").matches && Math.min(screen.width, screen.height) < 768;
+  return cores <= 4 || memory <= 4 || nav.connection?.saveData === true || phone;
+}
+
+/* how long frames keep running back to back after input or a prop change */
+const WAKE_MS = 4000;
+
+/**
+ * Shared between the frame driver and the shadow budget. "Awake" means frames
+ * run back to back: while loading, during input, and for a few seconds after,
+ * so tweens and drops can settle. Otherwise the scene is idle.
+ */
+export class FramePacer {
+  private ready = false;
+  awakeUntil = 0;
+
+  markReady() {
+    this.ready = true;
+    this.wake();
+  }
+
+  get awake() {
+    return !this.ready || performance.now() < this.awakeUntil;
+  }
+
+  wake(ms = WAKE_MS) {
+    this.awakeUntil = Math.max(this.awakeUntil, performance.now() + ms);
+  }
+}
+
+const INPUT_EVENTS = ["pointermove", "pointerdown", "pointerup", "wheel", "keydown", "touchstart", "touchmove", "scroll"] as const;
+
+/* frame-rate sampling while awake: 250 ms windows, judged five at a time */
+const WINDOW_MS = 250;
+const WINDOWS = 5;
+const FPS_LOW = 45;
+const FPS_HIGH = 58;
+const FACTOR_STEP = 0.2;
+
+/**
+ * Drives a `frameloop="demand"` canvas. While awake it requests every frame and
+ * measures the frame rate (idle frames are slow on purpose, so they never count).
+ * While idle it ticks ambient motion (fish, leaves) at `ambientFps`, and after
+ * `stopAfterMs` of idling (if set) it stops rendering until the next input.
+ */
+export function FrameDriver({
+  pacer,
+  enabled,
+  ambientFps,
+  stopAfterMs,
+  initialFactor,
+  onFactor,
+}: {
+  pacer: FramePacer;
+  enabled: boolean;
+  ambientFps: number;
+  stopAfterMs: number | null;
+  initialFactor: number;
+  onFactor?: (factor: number) => void;
+}) {
+  const invalidate = useThree((s) => s.invalidate);
+  const timer = useRef(0);
+  const monitor = useRef({ frames: [] as number[], windows: [] as number[], factor: initialFactor });
+
+  useEffect(() => {
+    const onInput = () => {
+      pacer.wake();
+      invalidate();
+    };
+    INPUT_EVENTS.forEach((type) => window.addEventListener(type, onInput, { passive: true }));
+    return () => INPUT_EVENTS.forEach((type) => window.removeEventListener(type, onInput));
+  }, [pacer, invalidate]);
+
+  useEffect(() => {
+    if (!enabled) return;
+    pacer.wake();
+    invalidate();
+  }, [enabled, pacer, invalidate]);
+
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+
+  useFrame(() => {
+    const now = performance.now();
+    const m = monitor.current;
+    if (pacer.awake) {
+      invalidate();
+      if (!onFactor) return;
+      m.frames.push(now);
+      const span = now - m.frames[0];
+      if (span < WINDOW_MS) return;
+      m.windows.push(((m.frames.length - 1) / span) * 1000);
+      m.frames = [now];
+      if (m.windows.length < WINDOWS) return;
+      const slow = m.windows.filter((fps) => fps < FPS_LOW).length;
+      const fast = m.windows.filter((fps) => fps >= FPS_HIGH).length;
+      m.windows = [];
+      const before = m.factor;
+      if (slow > WINDOWS * 0.75) m.factor = Math.max(0, m.factor - FACTOR_STEP);
+      else if (fast > WINDOWS * 0.75) m.factor = Math.min(1, m.factor + FACTOR_STEP);
+      if (m.factor !== before) onFactor(m.factor);
+      return;
+    }
+    /* idle: a window broken by idle frames would read as a slow device */
+    m.frames = [];
+    m.windows = [];
+    if (ambientFps <= 0 || timer.current) return;
+    if (stopAfterMs !== null && now - pacer.awakeUntil > stopAfterMs) return;
+    /* the requested frame lands on the next vsync, so leave room for that wait */
+    timer.current = window.setTimeout(() => {
+      timer.current = 0;
+      invalidate();
+    }, Math.max(0, 1000 / ambientFps - 12));
+  });
+
+  return null;
+}
+
+/**
+ * Re-render a light's shadow map at most `hz` times a second (Infinity: every
+ * rendered frame). A dark light skips its pass once the map exists; the map has
+ * to exist because lit materials sample it.
+ */
+export function paceShadow(shadow: THREE.LightShadow, lit: boolean, hz: number, clock: { t: number }, dt: number) {
+  if (!shadow.map) {
+    shadow.autoUpdate = true;
+    return;
+  }
+  if (!lit) {
+    shadow.autoUpdate = false;
+    return;
+  }
+  if (hz === Infinity) {
+    shadow.autoUpdate = true;
+    return;
+  }
+  shadow.autoUpdate = false;
+  clock.t += dt;
+  if (clock.t >= 1 / hz) {
+    clock.t = 0;
+    shadow.needsUpdate = true;
+  }
+}
+
+/**
+ * The sun's shadow map is the costliest pass. It renders every frame only while
+ * awake on full quality; balanced caps it at 30 Hz, and idle ambient frames
+ * (swaying leaves) refresh it at 10–15 Hz.
+ */
+export function ShadowBudget({ balanced, pacer }: { balanced: boolean; pacer: FramePacer }) {
+  const clock = useRef({ t: 0 });
   const light = useRef<THREE.DirectionalLight | null>(null);
   useFrame(({ scene }, delta) => {
     const sun = light.current ?? (scene.getObjectByName("desk-sun") as THREE.DirectionalLight | undefined);
@@ -90,12 +246,8 @@ export function ShadowBudget({ balanced }: { balanced: boolean }) {
       shadow.mapSize.set(size, size);
       shadow.needsUpdate = true;
     }
-    elapsed.current += delta;
-    shadow.autoUpdate = !balanced;
-    if (balanced && (elapsed.current >= 1 / 30 || !shadow.map)) {
-      shadow.needsUpdate = true;
-      elapsed.current %= 1 / 30;
-    }
+    const hz = pacer.awake ? (balanced ? 30 : Infinity) : balanced ? 10 : 15;
+    paceShadow(shadow, true, hz, clock.current, delta);
   });
   return null;
 }

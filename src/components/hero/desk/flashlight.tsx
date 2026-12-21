@@ -4,6 +4,7 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { useMemo, useState } from "react";
 import * as THREE from "three";
 import { DESK } from "./constants";
+import { paceShadow } from "./Performance";
 
 /*
  * Shared between the flashlight and the project shelf: the shelf publishes
@@ -92,6 +93,13 @@ class FlashRig {
   private light = 0;
   private onAt = -1;
   private clock = 0;
+  private shadowClock = { t: 0 };
+  /* torch shadow refreshes per second; Infinity renders it every frame */
+  private shadowHz = Infinity;
+
+  pace(hz: number) {
+    this.shadowHz = hz;
+  }
   private aim = new THREE.Vector3();
   private homeQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, FLASH_YAW, 0));
   private ray = new THREE.Raycaster();
@@ -222,8 +230,8 @@ class FlashRig {
       this.spot.target.position.copy(this.aim);
       this.spot.target.updateMatrixWorld();
       this.spot.intensity = 3.2 * Math.max(4, this.aim.distanceTo(tmp.lensPos)) * this.light;
-      /* a dark torch skips its shadow pass once the map exists (lit materials sample it) */
-      this.spot.shadow.autoUpdate = this.spot.intensity > 0 || this.spot.shadow.map === null;
+      /* a dark torch skips its shadow pass once the map exists; the lighter budget paces it */
+      paceShadow(this.spot.shadow, this.spot.intensity > 0, this.shadowHz, this.shadowClock, dt);
     }
     /* short-range fill so the torch in hand reads as metal, not a silhouette */
     if (this.fill) {
@@ -237,16 +245,20 @@ type Props = {
   link: SceneLink;
   held: boolean;
   reduced: boolean;
+  balanced: boolean;
   home: THREE.Vector3;
   onToggle: () => void;
   onHover: (on: boolean) => void;
 };
 
-export function Flashlight({ link, held, reduced, home, onToggle, onHover }: Props) {
+export function Flashlight({ link, held, reduced, balanced, home, onToggle, onHover }: Props) {
   const camera = useThree((s) => s.camera) as THREE.PerspectiveCamera;
   const [rig] = useState(() => new FlashRig());
 
-  useFrame((state, delta) => rig.step(camera, state.pointer, link, held, reduced, delta, home));
+  useFrame((state, delta) => {
+    rig.pace(balanced ? 20 : Infinity);
+    rig.step(camera, state.pointer, link, held, reduced, delta, home);
+  });
 
   return (
     <>

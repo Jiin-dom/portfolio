@@ -1,7 +1,7 @@
 "use client";
 
-import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
-import { Environment, Lightformer, PerformanceMonitor, useGLTF, useProgress, useTexture } from "@react-three/drei";
+import { Canvas, invalidate, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
+import { Environment, Lightformer, useGLTF, useProgress, useTexture } from "@react-three/drei";
 import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import * as THREE from "three";
 import { deskItems } from "./items";
@@ -18,7 +18,7 @@ import type { Skill } from "@/lib/skills";
 import type { BookProject } from "./textures";
 import { buildTextures, type DeskTextures } from "./textures";
 import * as Model from "./models";
-import { ComparisonProbe, ShadowBudget, useComparisonControls } from "./Performance";
+import { ComparisonProbe, FrameDriver, FramePacer, ShadowBudget, detectLowEnd, useComparisonControls } from "./Performance";
 
 const OAK_MAPS = ["/textures/oak_veneer_01/diffuse.jpg", "/textures/oak_veneer_01/rough.jpg", "/textures/oak_veneer_01/nor_gl.jpg"] as const;
 Object.values(MODEL_URLS).forEach((url) => useGLTF.preload(url));
@@ -327,6 +327,7 @@ function Desk({ balanced, reduced, command, view, night, onToggleNight, flashOn,
         link={link}
         held={flashOn}
         reduced={reduced}
+        balanced={balanced}
         home={world.flashHome}
         onToggle={onToggleFlash}
         onHover={(on) => {
@@ -402,15 +403,33 @@ function WindowShadow() {
 }
 
 const MAX_DPR = 2;
+/* phones and low-end devices: the extra pixels past 1.5x cost more than they show */
+const MAX_DPR_LIGHT = 1.5;
 
-export function DeskCanvas({ active, reducedEffects, ...props }: Props) {
-  /* full sharpness by default; only steps down if the device can't hold the frame rate */
-  const [ceiling] = useState(() => Math.min(window.devicePixelRatio || 1, MAX_DPR));
-  const [dpr, setDpr] = useState(ceiling);
-  const [balanced, setBalanced] = useState(false);
-  const adaptation = useRef({ balanced: false, recovered: false });
+/*
+ * Idle pacing (no input for a few seconds). Full quality keeps the fish and
+ * leaves moving at 30 fps; the lighter budgets slow them down and then stop
+ * rendering altogether until the next input. With reduced motion nothing
+ * ambient moves, so idle frames are skipped right away.
+ */
+const IDLE = {
+  full: { fps: 30, stopAfterMs: null },
+  balanced: { fps: 20, stopAfterMs: 12_000 },
+  reducedEffects: { fps: 12, stopAfterMs: 8_000 },
+} as const;
+
+export function DeskCanvas({ active, reducedEffects, onReady, ...props }: Props) {
+  const [lowEnd] = useState(detectLowEnd);
+  /* full sharpness on capable devices; light ones start lower and earn it back */
+  const [ceiling] = useState(() => Math.min(window.devicePixelRatio || 1, lowEnd ? MAX_DPR_LIGHT : MAX_DPR));
+  const dprFor = (factor: number) => Math.max(1, Math.round((1 + (ceiling - 1) * factor) * 4) / 4);
+  const initialFactor = lowEnd ? 0.5 : 1;
+  const [dpr, setDpr] = useState(() => dprFor(initialFactor));
+  const [balanced, setBalanced] = useState(lowEnd);
+  const adaptation = useRef({ balanced: lowEnd, recovered: false });
   const { paused, quality } = useComparisonControls();
   const [visible, setVisible] = useState(true);
+  const [pacer] = useState(() => new FramePacer());
   useEffect(() => {
     const update = () => setVisible(!document.hidden);
     update();
@@ -419,34 +438,55 @@ export function DeskCanvas({ active, reducedEffects, ...props }: Props) {
   }, []);
   const useBalanced = quality === "balanced" || (quality === "auto" && (balanced || reducedEffects));
   const renderDpr = quality === "full" ? ceiling : useBalanced ? Math.min(dpr, 1.5) : dpr;
+  const running = active && visible && !paused;
+
+  /* any prop change (view, night, a command, a hover) may start motion: render it */
+  useEffect(() => {
+    pacer.wake();
+    invalidate();
+  });
+
+  const handleReady = useCallback(() => {
+    pacer.markReady();
+    onReady();
+  }, [pacer, onReady]);
+
+  const onFactor = useCallback(
+    (factor: number) => {
+      setDpr(dprFor(factor));
+      // Allow one recovery, then keep the lighter budget if it struggles again.
+      const state = adaptation.current;
+      const next = factor < 0.5 || (state.balanced && (factor < 0.75 || state.recovered));
+      if (state.balanced && !next) state.recovered = true;
+      state.balanced = next;
+      setBalanced(next);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- dprFor only reads the fixed ceiling
+    [],
+  );
+
+  const idle = props.reduced ? { fps: 0, stopAfterMs: 0 } : reducedEffects ? IDLE.reducedEffects : useBalanced ? IDLE.balanced : IDLE.full;
 
   return (
     <Canvas
       shadows="percentage"
       dpr={renderDpr}
-      frameloop={active && visible && !paused ? "always" : "never"}
+      frameloop={running ? "demand" : "never"}
       camera={{ fov: 28, near: 0.5, far: 120, position: [0, 20, 9] }}
-      gl={{ antialias: true, alpha: true }}
+      /* MSAA is wasted work once the pixel ratio is high enough to hide jaggies */
+      gl={{ antialias: ceiling < 1.5, alpha: true }}
       style={{ touchAction: "none" }}
     >
-      {quality === "auto" ? <PerformanceMonitor
-        factor={1}
-        iterations={5}
-        step={0.2}
-        flipflops={Infinity}
-        bounds={() => [45, 58]}
-        onChange={({ factor }) => {
-          setDpr(Math.max(1, Math.round((1 + (ceiling - 1) * factor) * 4) / 4));
-          // Allow one recovery, then keep the lighter budget if it struggles again.
-          const state = adaptation.current;
-          const next = factor < 0.5 || (state.balanced && (factor < 0.75 || state.recovered));
-          if (state.balanced && !next) state.recovered = true;
-          state.balanced = next;
-          setBalanced(next);
-        }}
-      /> : null}
+      <FrameDriver
+        pacer={pacer}
+        enabled={running}
+        ambientFps={idle.fps}
+        stopAfterMs={idle.stopAfterMs}
+        initialFactor={initialFactor}
+        onFactor={quality === "auto" ? onFactor : undefined}
+      />
       <ComparisonProbe paused={paused} />
-      <Lighting night={props.night} reduced={props.reduced} />
+      <Lighting night={props.night} reduced={props.reduced} balanced={useBalanced} />
       <Environment resolution={256} frames={1}>
         <Lightformer form="rect" intensity={2.2} position={[0, 6, 0]} rotation-x={Math.PI / 2} scale={[12, 6, 1]} />
         <Lightformer form="rect" intensity={1.2} position={[-8, 3, 4]} rotation-y={Math.PI / 2.5} scale={[6, 3, 1]} color="#ffe2c4" />
@@ -456,8 +496,8 @@ export function DeskCanvas({ active, reducedEffects, ...props }: Props) {
       <WindowShadow />
       <Foliage reduced={props.reduced} />
 
-      <Desk {...props} balanced={useBalanced} />
-      <ShadowBudget balanced={useBalanced} />
+      <Desk {...props} onReady={handleReady} balanced={useBalanced} />
+      <ShadowBudget balanced={useBalanced} pacer={pacer} />
     </Canvas>
   );
 }

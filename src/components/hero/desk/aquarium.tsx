@@ -558,25 +558,12 @@ class School {
   }
 }
 
-function Fish({ sp, bend, bump, rays }: { sp: Species; bend: Bend; bump: THREE.Texture; rays: THREE.Texture }) {
+/* `lite` swaps the clearcoat + iridescence skin, one of three's costliest shaders, for a standard one */
+function Fish({ sp, bend, bump, rays, lite }: { sp: Species; bend: Bend; bump: THREE.Texture; rays: THREE.Texture; lite: boolean }) {
   const parts = useMemo(() => {
     const body = bodyGeometry(sp);
     const fins = finsGeometry(sp);
     const skin = skinTexture(sp);
-    const bodyMat = bendable(
-      new THREE.MeshPhysicalMaterial({
-        map: skin,
-        bumpMap: bump,
-        bumpScale: 0.6,
-        roughness: 0.38,
-        clearcoat: 0.6,
-        clearcoatRoughness: 0.3,
-        iridescence: sp.sheen,
-        iridescenceIOR: 1.35,
-        iridescenceThicknessRange: [180, 520],
-      }),
-      bend,
-    );
     const finMat = bendable(
       new THREE.MeshStandardMaterial({
         map: rays,
@@ -589,15 +576,36 @@ function Fish({ sp, bend, bump, rays }: { sp: Species; bend: Bend; bump: THREE.T
       }),
       bend,
     );
-    return { body, fins, skin, bodyMat, finMat };
-  }, [sp, bend, bump, rays]);
+    return { body, fins, skin, finMat };
+  }, [sp, bend, rays]);
+
+  const bodyMat = useMemo(
+    () =>
+      bendable(
+        lite
+          ? new THREE.MeshStandardMaterial({ map: parts.skin, bumpMap: bump, bumpScale: 0.6, roughness: 0.38 })
+          : new THREE.MeshPhysicalMaterial({
+              map: parts.skin,
+              bumpMap: bump,
+              bumpScale: 0.6,
+              roughness: 0.38,
+              clearcoat: 0.6,
+              clearcoatRoughness: 0.3,
+              iridescence: sp.sheen,
+              iridescenceIOR: 1.35,
+              iridescenceThicknessRange: [180, 520],
+            }),
+        bend,
+      ),
+    [lite, parts.skin, bump, bend, sp.sheen],
+  );
+  useEffect(() => () => bodyMat.dispose(), [bodyMat]);
 
   useEffect(
     () => () => {
       parts.body.dispose();
       parts.fins.dispose();
       parts.skin.dispose();
-      parts.bodyMat.dispose();
       parts.finMat.dispose();
     },
     [parts],
@@ -608,13 +616,13 @@ function Fish({ sp, bend, bump, rays }: { sp: Species; bend: Bend; bump: THREE.T
   const er = Math.min(f.Hb * 0.11, sp.len * 0.075);
   return (
     <>
-      <mesh geometry={parts.body} material={parts.bodyMat} />
+      <mesh geometry={parts.body} material={bodyMat} />
       <mesh geometry={parts.fins} material={parts.finMat} renderOrder={3} />
       {[1, -1].map((s) => (
         <group key={s} position={[f.x(t), f.top(t) * 0.28, s * f.half(t) * 0.86]}>
           <mesh scale={[1, 1, 0.55]}>
             <sphereGeometry args={[er, 14, 10]} />
-            <meshPhysicalMaterial color="#060606" roughness={0.1} clearcoat={1} />
+            {lite ? <meshStandardMaterial color="#060606" roughness={0.1} /> : <meshPhysicalMaterial color="#060606" roughness={0.1} clearcoat={1} />}
           </mesh>
           <mesh position={[0, 0, s * er * 0.32]}>
             <torusGeometry args={[er * 0.62, er * 0.24, 8, 18]} />
@@ -1231,7 +1239,7 @@ export function Aquarium({ balanced, skills, active, featured, labelled, reduced
               onSelect(school.active === i ? null : i);
             }}
           >
-            <Fish sp={species[i]} bend={school.fish[i].bend} bump={tex.bump} rays={tex.rays} />
+            <Fish sp={species[i]} bend={school.fish[i].bend} bump={tex.bump} rays={tex.rays} lite={balanced} />
           </group>
         ))}
 
