@@ -3,7 +3,7 @@
 import { useFrame, useThree } from "@react-three/fiber";
 import { useMemo, useState } from "react";
 import * as THREE from "three";
-import { paceShadow } from "./Performance";
+import { paceShadow, type ShadowPace } from "./Performance";
 
 /*
  * Desk lamp placement. In the glTF the shade points along local -z and the
@@ -54,7 +54,7 @@ class LightRig {
   private lamp = 0;
   private onAt = -1;
   private clock = 0;
-  private shadowClock = { t: 0 };
+  private shadowClock: ShadowPace = { t: 0 };
   /* lamp shadow refreshes per second; Infinity renders it every frame */
   private shadowHz = Infinity;
 
@@ -121,7 +121,7 @@ class LightRig {
        * Skip the lamp's shadow pass while it is dark, and pace it on the lighter
        * budget. castShadow stays on so no shader recompiles.
        */
-      paceShadow(this.spot.shadow, this.lamp > 0, this.shadowHz, this.shadowClock, dt);
+      paceShadow(this.spot, this.lamp > 0, this.shadowHz, this.shadowClock, dt);
     }
     if (this.glow) this.glow.intensity = 9 * this.lamp;
     if (this.bulbMat) this.bulbMat.emissiveIntensity = 6 * this.lamp;

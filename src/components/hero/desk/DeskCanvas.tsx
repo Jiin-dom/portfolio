@@ -18,7 +18,7 @@ import type { Skill } from "@/lib/skills";
 import type { BookProject } from "./textures";
 import { buildTextures, type DeskTextures } from "./textures";
 import * as Model from "./models";
-import { ComparisonProbe, FrameDriver, FramePacer, RenderGate, ShadowBudget, detectLowEnd, useComparisonControls, warmScene } from "./Performance";
+import { ComparisonProbe, FrameDriver, FramePacer, RenderGate, ShadowBudget, ShadowCull, detectLowEnd, useComparisonControls, warmScene } from "./Performance";
 
 const OAK_MAPS = ["/textures/oak_veneer_01/diffuse.jpg", "/textures/oak_veneer_01/rough.jpg", "/textures/oak_veneer_01/nor_gl.jpg"] as const;
 Object.values(MODEL_URLS).forEach((url) => useGLTF.preload(url));
@@ -159,6 +159,8 @@ function Warmup({ onDone, onProgress }: { onDone: () => void; onProgress?: (p: n
 
 /* the heavy zones mount in this many steps (wall, shelf, aquarium) */
 const STAGES = 3;
+/* zones whose casters only cast while their shadow could be in view (ShadowCull) */
+const CULLED_ZONES = ["zone:wall", "zone:shelf", "zone:aquarium", "zone:items"] as const;
 
 function Desk({ balanced, reduced, command, view, night, onToggleNight, flashOn, onToggleFlash, projects, openProject, onOpenProject, onOpenExperience, experienceOpen, onCloseExperience, onPaperBridge, onPrintBridge, onHoverProject, skills, activeSkill, featuredSkills, labelledSkill, onSelectSkill, onHoverSkill, onFocusItem, onReady, onProgress, printing, onOpenBooth }: Omit<Props, "active" | "reducedEffects"> & { balanced: boolean }) {
   const camera = useThree((s) => s.camera) as THREE.PerspectiveCamera;
@@ -298,50 +300,56 @@ function Desk({ balanced, reduced, command, view, night, onToggleNight, flashOn,
           setCursor(on ? "pointer" : "");
         }}
       />
-      {stage >= 1 && (
-        <Wall
-          night={night}
-          printing={printing}
-          reduced={reduced}
-          onOpenBooth={onOpenBooth}
-          onFocusItem={(id) => {
-            onFocusItem(id);
-            setCursor(id ? "pointer" : "");
-          }}
-        />
-      )}
-      {stage >= 2 && (
-        <ProjectShelf
-          projects={projects}
-          open={openProject}
-          quiet={experienceOpen || view === "tank" || view === "shelf"}
-          reduced={reduced}
-          night={night}
-          link={link}
-          onOpen={(index) => {
-            onCloseExperience();
-            onOpenProject(index);
-          }}
-          onHover={onHoverProject}
-          onLoaded={onBooksLoaded}
-        />
-      )}
-      {stage >= 3 && (
-        <Aquarium
-          balanced={balanced}
-          skills={skills}
-          active={activeSkill}
-          featured={featuredSkills}
-          labelled={labelledSkill}
-          reduced={reduced}
-          night={night}
-          onSelect={onSelectSkill}
-          onHover={(i) => {
-            onHoverSkill(i);
-            setCursor(i === null ? "" : "pointer");
-          }}
-        />
-      )}
+      <group name="zone:wall">
+        {stage >= 1 && (
+          <Wall
+            night={night}
+            printing={printing}
+            reduced={reduced}
+            onOpenBooth={onOpenBooth}
+            onFocusItem={(id) => {
+              onFocusItem(id);
+              setCursor(id ? "pointer" : "");
+            }}
+          />
+        )}
+      </group>
+      <group name="zone:shelf">
+        {stage >= 2 && (
+          <ProjectShelf
+            projects={projects}
+            open={openProject}
+            quiet={experienceOpen || view === "tank" || view === "shelf"}
+            reduced={reduced}
+            night={night}
+            link={link}
+            onOpen={(index) => {
+              onCloseExperience();
+              onOpenProject(index);
+            }}
+            onHover={onHoverProject}
+            onLoaded={onBooksLoaded}
+          />
+        )}
+      </group>
+      <group name="zone:aquarium">
+        {stage >= 3 && (
+          <Aquarium
+            balanced={balanced}
+            skills={skills}
+            active={activeSkill}
+            featured={featuredSkills}
+            labelled={labelledSkill}
+            reduced={reduced}
+            night={night}
+            onSelect={onSelectSkill}
+            onHover={(i) => {
+              onHoverSkill(i);
+              setCursor(i === null ? "" : "pointer");
+            }}
+          />
+        )}
+      </group>
       <Flashlight
         link={link}
         held={flashOn}
@@ -354,43 +362,45 @@ function Desk({ balanced, reduced, command, view, night, onToggleNight, flashOn,
           setCursor(on ? "pointer" : "");
         }}
       />
-      {tex
-        ? deskItems.map((item, i) => (
-            <group
-              key={item.id}
-              ref={(g) => world.attach(i, g)}
-              onPointerDown={(e: ThreeEvent<PointerEvent>) => {
-                if (e.pointerType === "mouse" && e.button !== 0) return;
-                if (world.grabbing) return;
-                e.stopPropagation();
-                onFocusItem(item.id);
-                setCursor("grabbing");
-                world.grab(i, e.point, e.pointerId, gl.domElement, camera, () => setCursor(""));
-              }}
-              onDoubleClick={(e) => {
-                e.stopPropagation();
-                world.turn(i);
-              }}
-              onPointerMove={(e) => {
-                world.hoverMove(i, e.point);
-              }}
-              onPointerOver={(e) => {
-                e.stopPropagation();
-                world.hover(i, true);
-                if (!world.grabbing) {
-                  setCursor("grab");
+      <group name="zone:items">
+        {tex
+          ? deskItems.map((item, i) => (
+              <group
+                key={item.id}
+                ref={(g) => world.attach(i, g)}
+                onPointerDown={(e: ThreeEvent<PointerEvent>) => {
+                  if (e.pointerType === "mouse" && e.button !== 0) return;
+                  if (world.grabbing) return;
+                  e.stopPropagation();
                   onFocusItem(item.id);
-                }
-              }}
-              onPointerOut={() => {
-                world.hover(i, false);
-                if (!world.grabbing) setCursor("");
-              }}
-            >
-              {renderModel(item.id, tex, night, paper, { open: experienceOpen, reduced, onOpen: onOpenExperience })}
-            </group>
-          ))
-        : null}
+                  setCursor("grabbing");
+                  world.grab(i, e.point, e.pointerId, gl.domElement, camera, () => setCursor(""));
+                }}
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  world.turn(i);
+                }}
+                onPointerMove={(e) => {
+                  world.hoverMove(i, e.point);
+                }}
+                onPointerOver={(e) => {
+                  e.stopPropagation();
+                  world.hover(i, true);
+                  if (!world.grabbing) {
+                    setCursor("grab");
+                    onFocusItem(item.id);
+                  }
+                }}
+                onPointerOut={() => {
+                  world.hover(i, false);
+                  if (!world.grabbing) setCursor("");
+                }}
+              >
+                {renderModel(item.id, tex, night, paper, { open: experienceOpen, reduced, onOpen: onOpenExperience })}
+              </group>
+            ))
+          : null}
+      </group>
     </>
   );
 }
@@ -407,13 +417,13 @@ function WindowShadow() {
   return (
     <group position={[-6.2, 10.5, 1.4]} rotation={[0, 0.42, 0]}>
       {bars.map(([x, z, w, d], i) => (
-        <mesh key={i} position={[x, 0, z]} castShadow>
+        <mesh key={i} position={[x, 0, z]} castShadow userData={{ sunOnly: true }}>
           <boxGeometry args={[w, 0.1, d]} />
           <meshBasicMaterial colorWrite={false} depthWrite={false} />
         </mesh>
       ))}
       {/* window edge: everything beyond the frame is wall */}
-      <mesh position={[0, 0, -16]} castShadow>
+      <mesh position={[0, 0, -16]} castShadow userData={{ sunOnly: true }}>
         <boxGeometry args={[40, 0.1, 13]} />
         <meshBasicMaterial colorWrite={false} depthWrite={false} />
       </mesh>
@@ -507,6 +517,7 @@ export function DeskCanvas({ active, reducedEffects, onReady, ...props }: Props)
         onFactor={quality === "auto" ? onFactor : undefined}
       />
       <RenderGate open={ready} />
+      <ShadowCull zones={CULLED_ZONES} />
       <ComparisonProbe paused={paused} />
       <Lighting night={props.night} reduced={props.reduced} balanced={useBalanced} />
       <Environment resolution={256} frames={1}>

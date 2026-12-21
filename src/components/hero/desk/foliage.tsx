@@ -138,7 +138,7 @@ export function Foliage({ reduced }: { reduced: boolean }) {
       {parts.map((p, i) =>
         alphas[i] ? (
           <group key={i} ref={(g) => void (groups.current[i] = g)} position={p.pos as unknown as THREE.Vector3Tuple} rotation-y={p.rot}>
-            <mesh rotation-x={-Math.PI / 2} castShadow>
+            <mesh rotation-x={-Math.PI / 2} castShadow userData={{ sunOnly: true }}>
               <planeGeometry args={[p.size, p.size]} />
               {/* the shadow pass takes its cut-out and sides from this material, so they live here */}
               <meshBasicMaterial colorWrite={false} depthWrite={false} alphaMap={alphas[i]} alphaTest={0.5} side={THREE.DoubleSide} />
