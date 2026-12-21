@@ -28,12 +28,13 @@ function cropGeometry(src: THREE.BufferGeometry, box: THREE.Box3) {
   }
   const out = new THREE.BufferGeometry();
   for (const [name, attr] of Object.entries(g.attributes)) {
-    const { array, itemSize, normalized } = attr as THREE.BufferAttribute;
-    const data = new Float32Array(keep.length * itemSize);
+    const a = attr as THREE.BufferAttribute;
+    const data = new Float32Array(keep.length * a.itemSize);
+    /* getComponent un-quantizes normalized integer data (compressed normals and UVs) */
     keep.forEach((from, i) => {
-      for (let c = 0; c < itemSize; c++) data[i * itemSize + c] = array[from * itemSize + c];
+      for (let c = 0; c < a.itemSize; c++) data[i * a.itemSize + c] = a.getComponent(from, c);
     });
-    out.setAttribute(name, new THREE.BufferAttribute(data, itemSize, normalized));
+    out.setAttribute(name, new THREE.BufferAttribute(data, a.itemSize));
   }
   g.dispose();
   return out;
@@ -76,17 +77,18 @@ export function FitModel({ url, size, height, rotY = 0, hide, crop }: Props) {
   return <primitive object={object} />;
 }
 
+/* the web copy no longer has the strap (scripts/compress-models.mjs); harmless if a source copy is loaded */
 export const CAMERA_HIDE = ["Camera_01_strap"] as const;
 
 /* the pad alone: its cord and plug are baked into the same mesh */
 export const GAMEPAD_CROP = { min: [-0.075, -0.01, 0.145], max: [0.13, 0.03, 0.23] } as const;
 
 export const MODEL_URLS = {
-  camera: "/models-optimized/camera.glb",
-  lamp: "/models-optimized/lamp.glb",
-  plant: "/models-optimized/plant.glb",
-  gamepad: "/models-optimized/gamepad.glb",
-  duck: "/models-optimized/duck.glb",
-  elephant: "/models-optimized/elephant.glb",
-  succulent: "/models-optimized/succulent.glb",
+  camera: "/models-web/camera.glb",
+  lamp: "/models-web/lamp.glb",
+  plant: "/models-web/plant.glb",
+  gamepad: "/models-web/gamepad.glb",
+  duck: "/models-web/duck.glb",
+  elephant: "/models-web/elephant.glb",
+  succulent: "/models-web/succulent.glb",
 } as const;
