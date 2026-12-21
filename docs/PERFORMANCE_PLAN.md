@@ -110,7 +110,7 @@ Still left, and where it moves to:
 On a real connection the smaller downloads matter far more than on localhost: on 4G the models alone drop from roughly 15 s to under 5 s.
 
 What changed:
-- `npm run models` (`scripts/compress-models.mjs`, gltf-transform) builds `public/models-web/` from `public/models-optimized/`. It removes the camera strap the app hid anyway, resizes textures (1024 color on the camera, lamp and plant; 512 for normal and roughness maps and for the small wall props), re-encodes them as WebP, and meshopt-compresses geometry. drei's `useGLTF` already decodes meshopt and WebP, so the loader needed no changes. The gamepad keeps float positions because the app crops it by position. The crop now reads attributes through `getComponent`, so it handles compressed normals and UVs.
+- `npm run models` (`scripts/compress-models.mjs`, gltf-transform) builds `public/models-web/` from `assets/models-optimized/`. It removes the camera strap the app hid anyway, resizes textures (1024 color on the camera, lamp and plant; 512 for normal and roughness maps and for the small wall props), re-encodes them as WebP, and meshopt-compresses geometry. drei's `useGLTF` already decodes meshopt and WebP, so the loader needed no changes. The gamepad keeps float positions because the app crops it by position. The crop now reads attributes through `getComponent`, so it handles compressed normals and UVs.
 - The project screenshots and the portrait are WebP (88–94% smaller). `next/image` already served optimized formats wherever it wasn't marked `unoptimized`, but the desk's canvas textures and the hero portrait loaded the raw PNGs.
 - Fonts needed no change: `next/font` already self-hosts Latin subsets with `display: swap`, and only the Latin files are preloaded.
 - **The upload stall from Phase 3 is fixed.** It wasn't any one texture: reversing the upload order moved it to a different texture, and each texture uploaded on its own in under 25 ms. Uploads are queued for the GPU process, and once enough piled up, the next upload blocked the page until the GPU caught up. `warmScene` now places a GPU fence after every ~3 megapixels (or 8 ms) of uploads and waits for it across tasks, so the page never blocks on a backlog.
@@ -119,9 +119,9 @@ Not done, and why:
 - KTX2/Basis textures: they'd need the `toktx` binary and a transcoder in the page. With the upload stall fixed, WebP already covers what KTX2 was meant to solve here. KTX2's remaining benefit is GPU memory (roughly 4–6× less), so it's worth revisiting if low-memory phones crash.
 - Loading the wall models after the desk becomes interactive: they're now ~560 KB together, and deferring them would bring back the first-show compile hitch that Phase 3 removed.
 - The ~500 ms hidden frame that compiles the shadow shaders is unchanged. three asks for each program's uniforms right after linking it, so they compile one at a time. Turning off `checkShaderErrors` only moved the wait to the next call. **Phase 4** (fewer shadow-casting variants) shrinks it.
-- `public/models-optimized/` (8 MB) is now only the script's input, but it still sits in `public/` and gets deployed. Moving it out belongs to **Phase 6** housekeeping.
+- `public/models-optimized/` (8 MB) is now only the script's input. *(Phase 6 moved it to `assets/`.)*
 
-**Phase 4 done** (uncommitted), same machine. Draw calls per rendered frame, counted with every shadow map refreshing (the worst case):
+**Phase 4 done**, same machine. Draw calls per rendered frame, counted with every shadow map refreshing (the worst case):
 
 | View | Before | After |
 |---|---|---|
@@ -148,6 +148,21 @@ Not done, and why:
 - **Texture atlases**: not needed for the merges done so far, since every merge groups meshes that already share one look.
 - **The two drei `<Html>` overlays** stay. They aren't draw calls, and the aquarium's close-up view is already cheap.
 - The foliage and window-bar meshes still cost 7 main-pass draws with `colorWrite` off. three tests shadow casters against the main camera's layers, so they can't be hidden from the main pass without losing their shadows.
+
+**Phase 6 done**.
+
+| | Before | After |
+|---|---|---|
+| JavaScript the page loads | 1,984 KB, 578 KB gzipped | **1,873 KB, 535 KB gzipped** |
+| `public/` (deployed) | 32 MB | **3.9 MB** |
+
+- **One motion library.** GSAP was only left driving Lenis's frame loop: ScrollTrigger was used only by the dead sections. Lenis now runs its own loop (`autoRaf`), and `gsap` and `@gsap/react` are uninstalled. `motion` stays for the DOM animations (nav menu, photobooth, reveals).
+- **Lenis is off on touch screens** (`pointer: coarse`), as well as with reduced motion. Native scrolling is smoother and cheaper there.
+- **Dead code deleted:** `FreeformCanvas`, `CanvasItem`, `RibbonScene`, `DeskScene`, `FeaturesChapter`, `ProductChapter` and all of `sections/`. Nothing reachable from `layout.tsx` or `page.tsx` imported them.
+- **Unused `public/` files deleted:** 39 images (`mainbg.svg` 2.7 MB, backgrounds, old tech icons, earlier screenshots), the Satoshi font files (the app loads its fonts through `next/font`), and the create-next-app SVGs. They're still in git history.
+- **Model and image sources moved to `assets/`**, which isn't deployed: the raw models (`assets/models/`), the lossless set the compression script reads (`assets/models-optimized/`), and the PNG originals of the six WebP images (`assets/images/`). Both model scripts point there now. `npm run models` rebuilds byte-identical files from the new location.
+- **Bundle check.** No analyzer is set up, so the loaded chunks were checked directly. drei is imported by name (7 helpers) and tree-shakes. The largest chunk is three.js core (~910 KB raw), which `WebGLRenderer` pulls in nearly whole. drei's `useGLTF` also bundles the Draco and KTX2 loader code although the models use only meshopt; dropping that would mean replacing `useGLTF` with a hand-built loader, for maybe ~30 KB gzipped.
+- `public/performance-comparison.html` stays: it's the before/after page an earlier commit added on purpose.
 
 ## 3. The plan
 
@@ -199,7 +214,7 @@ Ordered by **impact on low-end devices ÷ effort**. Each phase is shippable on i
 
 - [x] Re-encode the GLBs with **gltf-transform** (done as `npm run models`, see Status):
   ```powershell
-  npx @gltf-transform/cli optimize public/models-optimized/camera.glb public/models-optimized/camera.glb --compress meshopt --texture-compress webp --texture-size 1024
+  npx @gltf-transform/cli optimize assets/models-optimized/camera.glb assets/models-optimized/camera.glb --compress meshopt --texture-compress webp --texture-size 1024
   ```
   (KTX2/ETC1S is even lighter on GPU memory if you add `KTX2Loader`.) With `useGLTF`, enable the meshopt decoder. Expect 6.9 MB → ~1.5–2 MB.
 - [ ] Load secondary models (gamepad, duck, elephant, succulent) **after** the desk is interactive, not in the critical loading path. *(Skipped: ~560 KB now, and deferring brings back first-show compile hitches.)*
@@ -209,9 +224,9 @@ Ordered by **impact on low-end devices ÷ effort**. Each phase is shippable on i
 
 ### Phase 6: JS and housekeeping (~½–1 day)
 
-- [ ] Pick one motion library for DOM animation (`motion` *or* `gsap`). Disable `lenis` smooth scroll on touch devices, where native scrolling is smoother and cheaper.
-- [ ] Use the bundle analyzer from Phase 0 to confirm three.js is tree-shaken. Check that drei imports pull in only what they use.
-- [ ] Delete unreachable components (`FreeformCanvas`, `sections/*`, `RibbonScene`, unused chapters) and unused `public/` assets (raw `public/models/`, unused images). This shrinks deploys and the repo by ~15 MB or more.
+- [x] Pick one motion library for DOM animation (`motion` *or* `gsap`). Disable `lenis` smooth scroll on touch devices, where native scrolling is smoother and cheaper. *(`motion`; GSAP removed)*
+- [x] Use the bundle analyzer from Phase 0 to confirm three.js is tree-shaken. Check that drei imports pull in only what they use. *(Checked the loaded chunks directly; see Status.)*
+- [x] Delete unreachable components (`FreeformCanvas`, `sections/*`, `RibbonScene`, unused chapters) and unused `public/` assets (raw `public/models/`, unused images). This shrinks deploys and the repo by ~15 MB or more. *(`public/` 32 MB → 3.9 MB; sources moved to `assets/`)*
 
 ---
 
