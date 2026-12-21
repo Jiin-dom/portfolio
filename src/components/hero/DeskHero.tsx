@@ -537,8 +537,13 @@ export function DeskHero() {
               <>
                 <p className="desk-caption__title">{focus.label}</p>
                 {focus.href && (
-                  <a className="pointer-events-auto desk-caption__link" href={focus.href}>
-                    Write to me <ArrowUpRight aria-hidden />
+                  <a
+                    className="pointer-events-auto desk-caption__link"
+                    href={focus.href}
+                    {...(/^(mailto|tel):/.test(focus.href) ? {} : { target: "_blank", rel: "noopener noreferrer" })}
+                  >
+                    {focus.href.startsWith("mailto:") ? "Write to me" : focus.href.startsWith("tel:") ? "Call me" : "Open"}{" "}
+                    <ArrowUpRight aria-hidden />
                   </a>
                 )}
               </>

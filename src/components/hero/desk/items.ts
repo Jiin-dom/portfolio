@@ -46,4 +46,12 @@ export const deskItemMap = {
   lamp: { id: "lamp", label: "Desk lamp" },
   flashlight: { id: "flashlight", label: "Flashlight" },
   instax: { id: "instax", label: "Instax Mini" },
+  "board-card": { id: "board-card", label: "Click to copy email", href: `mailto:${site.email}` },
+  "board-copied": { id: "board-copied", label: "Email copied", href: `mailto:${site.email}` },
+  "board-resume": { id: "board-resume", label: "Resume", href: site.resume },
+  "board-phone": { id: "board-phone", label: site.phone, href: `tel:${site.phone.replace(/\s+/g, "")}` },
+  "board-github": { id: "board-github", label: "GitHub", href: site.links.github },
+  "board-linkedin": { id: "board-linkedin", label: "LinkedIn", href: site.links.linkedin },
+  "board-facebook": { id: "board-facebook", label: "Facebook", href: site.links.facebook },
+  "board-youtube": { id: "board-youtube", label: "YouTube", href: site.links.youtube },
 } as Record<string, Pick<DeskItem, "id" | "label" | "href">>;
