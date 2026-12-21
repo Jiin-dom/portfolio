@@ -41,6 +41,23 @@ function cropGeometry(src: THREE.BufferGeometry, box: THREE.Box3) {
 }
 
 /*
+ * Transmission (see-through glass) makes three render every opaque object a
+ * second time, each frame, to refract it: one camera lens doubled the desk's
+ * draw calls. A clear transparent coat that keeps the reflections reads the
+ * same at the size these models appear.
+ */
+function withoutTransmission(material: THREE.Material) {
+  const m = material as THREE.MeshPhysicalMaterial;
+  if (!m.isMeshPhysicalMaterial || !(m.transmission > 0)) return material;
+  const glass = m.clone();
+  glass.transmission = 0;
+  glass.transparent = true;
+  glass.opacity = 0.3;
+  glass.depthWrite = false;
+  return glass;
+}
+
+/*
  * Loads a glTF, rescales it to a target size, and re-seats it so it rests on
  * y = 0 with its footprint centered on the origin — the same contract as the
  * procedural models.
@@ -57,6 +74,7 @@ export function FitModel({ url, size, height, rotY = 0, hide, crop }: Props) {
       const mesh = o as THREE.Mesh;
       if (mesh.isMesh) {
         if (cropBox) mesh.geometry = cropGeometry(mesh.geometry, cropBox);
+        mesh.material = Array.isArray(mesh.material) ? mesh.material.map(withoutTransmission) : withoutTransmission(mesh.material);
         mesh.castShadow = true;
         mesh.receiveShadow = true;
       }
