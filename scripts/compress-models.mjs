@@ -1,5 +1,5 @@
 /**
- * Builds the web copies of the desk models: public/models-optimized/*.glb in
+ * Builds the web copies of the desk models: assets/models-optimized/*.glb in
  * (the lossless output of scripts/optimize-models.mjs),
  * public/models-web/*.glb out. Safe to re-run; the inputs are never touched.
  *
@@ -24,7 +24,7 @@ import { dedup, meshopt, prune, quantize, reorder, textureCompress } from "@gltf
 import { MeshoptDecoder, MeshoptEncoder } from "meshoptimizer";
 import sharp from "sharp";
 
-const SRC = "public/models-optimized";
+const SRC = "assets/models-optimized";
 const OUT = "public/models-web";
 
 /*

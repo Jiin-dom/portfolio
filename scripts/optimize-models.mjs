@@ -15,7 +15,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const output = path.join(root, 'public/models-optimized');
+const output = path.join(root, 'assets/models-optimized');
 const packages = ['@gltf-transform/core', '@gltf-transform/functions', '@gltf-transform/extensions', 'gltf-validator'];
 const search = [
   ...(process.env.GLTF_TOOLS_DIR ? [path.join(process.env.GLTF_TOOLS_DIR, 'package.json')] : []),
@@ -107,7 +107,7 @@ async function snapshot(document) {
 await mkdir(output, { recursive: true });
 const report = [];
 for (const [name, relative] of Object.entries(models)) {
-  const source = path.join(root, 'public/models', relative);
+  const source = path.join(root, 'assets/models', relative);
   const sourceBytes = await readFile(source);
   const sourceJSON = JSON.parse(sourceBytes);
   assert(!sourceJSON.animations?.length && !sourceJSON.skins?.length, `${name}: unexpected animation/skin`);
