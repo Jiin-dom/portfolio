@@ -1,7 +1,7 @@
 "use client";
 
 import { useFrame } from "@react-three/fiber";
-import { useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 
 /*
@@ -23,11 +23,18 @@ function rng(seed: number) {
   };
 }
 
+/*
+ * Painted on a 1024-unit canvas, stored at 512 px: it only cuts a soft shadow,
+ * so the extra pixels never showed and cost four times the fill.
+ */
+const BRANCH_PX = 512;
+
 function branchTexture(seed: number) {
   const size = 1024;
   const c = document.createElement("canvas");
-  c.width = c.height = size;
+  c.width = c.height = BRANCH_PX;
   const ctx = c.getContext("2d")!;
+  ctx.scale(BRANCH_PX / size, BRANCH_PX / size);
   const rand = rng(seed);
   /* alpha maps read brightness: white is leaf, black lets the sun through */
   ctx.fillStyle = "#000";
@@ -97,13 +104,19 @@ const BOUGHS = [
 
 export function Foliage({ reduced }: { reduced: boolean }) {
   const groups = useRef<(THREE.Group | null)[]>([]);
-  const parts = useMemo(
-    () =>
-      BOUGHS.map((b, i) => {
-        return { ...b, pos: overDesk(b.at[0], b.at[1], b.h), alpha: branchTexture(7 + i * 131) };
-      }),
-    [],
-  );
+  const parts = useMemo(() => BOUGHS.map((b) => ({ ...b, pos: overDesk(b.at[0], b.at[1], b.h) })), []);
+  /* painted one per task after mount, so the desk's first render isn't held up by them */
+  const [alphas, setAlphas] = useState<THREE.CanvasTexture[]>([]);
+  useEffect(() => {
+    if (alphas.length >= BOUGHS.length) return;
+    const id = window.setTimeout(() => setAlphas((a) => [...a, branchTexture(7 + a.length * 131)]), 0);
+    return () => window.clearTimeout(id);
+  }, [alphas]);
+  const painted = useRef<THREE.CanvasTexture[]>([]);
+  useEffect(() => {
+    painted.current = alphas;
+  }, [alphas]);
+  useEffect(() => () => painted.current.forEach((t) => t.dispose()), []);
 
   useFrame(({ clock }) => {
     if (reduced) return;
@@ -122,15 +135,17 @@ export function Foliage({ reduced }: { reduced: boolean }) {
 
   return (
     <>
-      {parts.map((p, i) => (
-        <group key={i} ref={(g) => void (groups.current[i] = g)} position={p.pos as unknown as THREE.Vector3Tuple} rotation-y={p.rot}>
-          <mesh rotation-x={-Math.PI / 2} castShadow>
-            <planeGeometry args={[p.size, p.size]} />
-            {/* the shadow pass takes its cut-out and sides from this material, so they live here */}
-            <meshBasicMaterial colorWrite={false} depthWrite={false} alphaMap={p.alpha} alphaTest={0.5} side={THREE.DoubleSide} />
-          </mesh>
-        </group>
-      ))}
+      {parts.map((p, i) =>
+        alphas[i] ? (
+          <group key={i} ref={(g) => void (groups.current[i] = g)} position={p.pos as unknown as THREE.Vector3Tuple} rotation-y={p.rot}>
+            <mesh rotation-x={-Math.PI / 2} castShadow>
+              <planeGeometry args={[p.size, p.size]} />
+              {/* the shadow pass takes its cut-out and sides from this material, so they live here */}
+              <meshBasicMaterial colorWrite={false} depthWrite={false} alphaMap={alphas[i]} alphaTest={0.5} side={THREE.DoubleSide} />
+            </mesh>
+          </group>
+        ) : null,
+      )}
     </>
   );
 }

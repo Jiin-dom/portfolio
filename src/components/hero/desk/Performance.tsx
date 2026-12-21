@@ -201,6 +201,89 @@ export function FrameDriver({
 }
 
 /**
+ * Takes over drawing (a positive priority stops R3F's own render) so that
+ * frames before `open` still run every useFrame, which settles the camera and
+ * the desk, but draw nothing. The canvas is invisible while loading, and drawing
+ * it then would compile shaders and upload textures synchronously, one long
+ * frozen frame per batch of assets that arrives.
+ */
+export function RenderGate({ open }: { open: boolean }) {
+  useFrame(({ gl, scene, camera }) => {
+    if (open) gl.render(scene, camera);
+  }, 1);
+  return null;
+}
+
+/* the main thread gets control back after this much uploading */
+const UPLOAD_SLICE_MS = 8;
+
+const nextTask = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+/* every texture the scene's materials use, render targets aside */
+function sceneTextures(scene: THREE.Scene) {
+  const textures = new Set<THREE.Texture>();
+  scene.traverse((object) => {
+    const material = (object as THREE.Mesh).material;
+    if (!material) return;
+    for (const m of Array.isArray(material) ? material : [material]) {
+      for (const value of Object.values(m)) {
+        const t = value as THREE.Texture | null;
+        if (t?.isTexture && t.image && !t.isRenderTargetTexture) textures.add(t);
+      }
+    }
+  });
+  return textures;
+}
+
+/**
+ * Get the scene ready to draw while the loader still covers it, so the first
+ * visible frame doesn't freeze:
+ *  1. upload textures a few at a time, before shaders compile (uploads queued
+ *     behind GPU compile work wait for it);
+ *  2. compile every material in parallel (KHR_parallel_shader_compile), hidden
+ *     objects included: three only compiles what is visible, and anything left
+ *     out compiles synchronously the first time it shows;
+ *  3. draw one frame for what compileAsync can't reach (the shadow pass's depth
+ *     shaders, which are small).
+ */
+export async function warmScene(
+  renderer: THREE.WebGLRenderer,
+  scene: THREE.Scene,
+  camera: THREE.Camera,
+  cancelled: () => boolean,
+  onProgress?: (p: number) => void,
+) {
+  let slice = performance.now();
+  for (const t of sceneTextures(scene)) {
+    if (cancelled()) return;
+    renderer.initTexture(t);
+    if (performance.now() - slice > UPLOAD_SLICE_MS) {
+      await nextTask();
+      slice = performance.now();
+    }
+  }
+  onProgress?.(94);
+
+  const hidden: THREE.Object3D[] = [];
+  scene.traverse((o) => {
+    if (!o.visible) hidden.push(o);
+  });
+  hidden.forEach((o) => (o.visible = true));
+  try {
+    if (typeof renderer.compileAsync === "function") await renderer.compileAsync(scene, camera);
+    else renderer.compile(scene, camera);
+  } finally {
+    hidden.forEach((o) => (o.visible = false));
+  }
+  if (cancelled()) return;
+  onProgress?.(98);
+
+  await nextTask();
+  if (cancelled()) return;
+  renderer.render(scene, camera);
+}
+
+/**
  * Re-render a light's shadow map at most `hz` times a second (Infinity: every
  * rendered frame). A dark light skips its pass once the map exists; the map has
  * to exist because lit materials sample it.

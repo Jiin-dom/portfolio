@@ -18,7 +18,7 @@ import type { Skill } from "@/lib/skills";
 import type { BookProject } from "./textures";
 import { buildTextures, type DeskTextures } from "./textures";
 import * as Model from "./models";
-import { ComparisonProbe, FrameDriver, FramePacer, ShadowBudget, detectLowEnd, useComparisonControls } from "./Performance";
+import { ComparisonProbe, FrameDriver, FramePacer, RenderGate, ShadowBudget, detectLowEnd, useComparisonControls, warmScene } from "./Performance";
 
 const OAK_MAPS = ["/textures/oak_veneer_01/diffuse.jpg", "/textures/oak_veneer_01/rough.jpg", "/textures/oak_veneer_01/nor_gl.jpg"] as const;
 Object.values(MODEL_URLS).forEach((url) => useGLTF.preload(url));
@@ -138,10 +138,9 @@ function Warmup({ onDone, onProgress }: { onDone: () => void; onProgress?: (p: n
       if (cancelled) return;
       const renderer = gl as THREE.WebGLRenderer;
       try {
-        if (typeof renderer.compileAsync === "function") await renderer.compileAsync(scene, camera);
-        else renderer.compile(scene, camera);
+        await warmScene(renderer, scene, camera, () => cancelled || fired.current, onProgress);
       } catch {
-        /* compile is a hitch-avoidance; a failure still reveals the desk */
+        /* warming is a hitch-avoidance; a failure still reveals the desk */
       }
       if (cancelled || fired.current) return;
       fired.current = true;
@@ -157,6 +156,9 @@ function Warmup({ onDone, onProgress }: { onDone: () => void; onProgress?: (p: n
 
   return null;
 }
+
+/* the heavy zones mount in this many steps (wall, shelf, aquarium) */
+const STAGES = 3;
 
 function Desk({ balanced, reduced, command, view, night, onToggleNight, flashOn, onToggleFlash, projects, openProject, onOpenProject, onOpenExperience, experienceOpen, onCloseExperience, onPaperBridge, onPrintBridge, onHoverProject, skills, activeSkill, featuredSkills, labelledSkill, onSelectSkill, onHoverSkill, onFocusItem, onReady, onProgress, printing, onOpenBooth }: Omit<Props, "active" | "reducedEffects"> & { balanced: boolean }) {
   const camera = useThree((s) => s.camera) as THREE.PerspectiveCamera;
@@ -187,6 +189,17 @@ function Desk({ balanced, reduced, command, view, night, onToggleNight, flashOn,
   }, [onPrintBridge, world, camera, size]);
   const [tex, setTex] = useState<DeskTextures | null>(null);
   const [booksReady, setBooksReady] = useState(false);
+  /*
+   * The wall, the shelf and the aquarium build their geometry and textures as
+   * they mount. Mounting them a task apart keeps that from freezing the loader
+   * in one long task.
+   */
+  const [stage, setStage] = useState(0);
+  useEffect(() => {
+    if (stage >= STAGES) return;
+    const id = window.setTimeout(() => setStage((n) => n + 1), 0);
+    return () => window.clearTimeout(id);
+  }, [stage]);
   const onBooksLoaded = useCallback(() => setBooksReady(true), []);
   const onWarm = useCallback(() => {
     world.start();
@@ -277,7 +290,7 @@ function Desk({ balanced, reduced, command, view, night, onToggleNight, flashOn,
 
   return (
     <>
-      {tex && booksReady ? <Warmup onProgress={onProgress} onDone={onWarm} /> : null}
+      {tex && booksReady && stage >= STAGES ? <Warmup onProgress={onProgress} onDone={onWarm} /> : null}
       <Room
         onLamp={onToggleNight}
         onLampHover={(on) => {
@@ -285,44 +298,50 @@ function Desk({ balanced, reduced, command, view, night, onToggleNight, flashOn,
           setCursor(on ? "pointer" : "");
         }}
       />
-      <Wall
-        night={night}
-        printing={printing}
-        reduced={reduced}
-        onOpenBooth={onOpenBooth}
-        onFocusItem={(id) => {
-          onFocusItem(id);
-          setCursor(id ? "pointer" : "");
-        }}
-      />
-      <ProjectShelf
-        projects={projects}
-        open={openProject}
-        quiet={experienceOpen || view === "tank" || view === "shelf"}
-        reduced={reduced}
-        night={night}
-        link={link}
-        onOpen={(index) => {
-          onCloseExperience();
-          onOpenProject(index);
-        }}
-        onHover={onHoverProject}
-        onLoaded={onBooksLoaded}
-      />
-      <Aquarium
-        balanced={balanced}
-        skills={skills}
-        active={activeSkill}
-        featured={featuredSkills}
-        labelled={labelledSkill}
-        reduced={reduced}
-        night={night}
-        onSelect={onSelectSkill}
-        onHover={(i) => {
-          onHoverSkill(i);
-          setCursor(i === null ? "" : "pointer");
-        }}
-      />
+      {stage >= 1 && (
+        <Wall
+          night={night}
+          printing={printing}
+          reduced={reduced}
+          onOpenBooth={onOpenBooth}
+          onFocusItem={(id) => {
+            onFocusItem(id);
+            setCursor(id ? "pointer" : "");
+          }}
+        />
+      )}
+      {stage >= 2 && (
+        <ProjectShelf
+          projects={projects}
+          open={openProject}
+          quiet={experienceOpen || view === "tank" || view === "shelf"}
+          reduced={reduced}
+          night={night}
+          link={link}
+          onOpen={(index) => {
+            onCloseExperience();
+            onOpenProject(index);
+          }}
+          onHover={onHoverProject}
+          onLoaded={onBooksLoaded}
+        />
+      )}
+      {stage >= 3 && (
+        <Aquarium
+          balanced={balanced}
+          skills={skills}
+          active={activeSkill}
+          featured={featuredSkills}
+          labelled={labelledSkill}
+          reduced={reduced}
+          night={night}
+          onSelect={onSelectSkill}
+          onHover={(i) => {
+            onHoverSkill(i);
+            setCursor(i === null ? "" : "pointer");
+          }}
+        />
+      )}
       <Flashlight
         link={link}
         held={flashOn}
@@ -430,6 +449,7 @@ export function DeskCanvas({ active, reducedEffects, onReady, ...props }: Props)
   const { paused, quality } = useComparisonControls();
   const [visible, setVisible] = useState(true);
   const [pacer] = useState(() => new FramePacer());
+  const [ready, setReady] = useState(false);
   useEffect(() => {
     const update = () => setVisible(!document.hidden);
     update();
@@ -448,6 +468,7 @@ export function DeskCanvas({ active, reducedEffects, onReady, ...props }: Props)
 
   const handleReady = useCallback(() => {
     pacer.markReady();
+    setReady(true);
     onReady();
   }, [pacer, onReady]);
 
@@ -485,6 +506,7 @@ export function DeskCanvas({ active, reducedEffects, onReady, ...props }: Props)
         initialFactor={initialFactor}
         onFactor={quality === "auto" ? onFactor : undefined}
       />
+      <RenderGate open={ready} />
       <ComparisonProbe paused={paused} />
       <Lighting night={props.night} reduced={props.reduced} balanced={useBalanced} />
       <Environment resolution={256} frames={1}>
