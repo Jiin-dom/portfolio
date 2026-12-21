@@ -214,10 +214,39 @@ export function RenderGate({ open }: { open: boolean }) {
   return null;
 }
 
-/* the main thread gets control back after this much uploading */
+/*
+ * Uploads are queued for the GPU process, which works through them on its own.
+ * Queue too much and the next upload blocks the page until it catches up (one
+ * ~500 ms freeze on whichever texture happens to be next), so after this many
+ * pixels, or this much main-thread time, wait for the GPU without blocking.
+ */
+const UPLOAD_SLICE_PIXELS = 3 * 1024 * 1024;
 const UPLOAD_SLICE_MS = 8;
+/* give up waiting on a fence after this long (a lost context never signals) */
+const FENCE_TIMEOUT_MS = 3000;
 
 const nextTask = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+/* resolve once the GPU has finished everything queued so far, yielding meanwhile */
+async function gpuCaughtUp(gl: WebGLRenderingContext | WebGL2RenderingContext) {
+  if (!("fenceSync" in gl)) return nextTask();
+  const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+  if (!sync) return nextTask();
+  gl.flush();
+  const start = performance.now();
+  try {
+    /* WebGL only updates a fence's status between tasks, so poll across them */
+    do await nextTask();
+    while (!gl.isContextLost() && gl.getSyncParameter(sync, gl.SYNC_STATUS) !== gl.SIGNALED && performance.now() - start < FENCE_TIMEOUT_MS);
+  } finally {
+    gl.deleteSync(sync);
+  }
+}
+
+function texturePixels(t: THREE.Texture) {
+  const image = t.image as { width?: number; height?: number } | undefined;
+  return (image?.width ?? 0) * (image?.height ?? 0);
+}
 
 /* every texture the scene's materials use, render targets aside */
 function sceneTextures(scene: THREE.Scene) {
@@ -239,7 +268,8 @@ function sceneTextures(scene: THREE.Scene) {
  * Get the scene ready to draw while the loader still covers it, so the first
  * visible frame doesn't freeze:
  *  1. upload textures a few at a time, before shaders compile (uploads queued
- *     behind GPU compile work wait for it);
+ *     behind GPU compile work wait for it), letting the GPU finish each batch
+ *     before queueing the next;
  *  2. compile every material in parallel (KHR_parallel_shader_compile), hidden
  *     objects included: three only compiles what is visible, and anything left
  *     out compiles synchronously the first time it shows;
@@ -253,13 +283,17 @@ export async function warmScene(
   cancelled: () => boolean,
   onProgress?: (p: number) => void,
 ) {
+  const gl = renderer.getContext();
   let slice = performance.now();
+  let pixels = 0;
   for (const t of sceneTextures(scene)) {
     if (cancelled()) return;
     renderer.initTexture(t);
-    if (performance.now() - slice > UPLOAD_SLICE_MS) {
-      await nextTask();
+    pixels += texturePixels(t);
+    if (pixels >= UPLOAD_SLICE_PIXELS || performance.now() - slice > UPLOAD_SLICE_MS) {
+      await gpuCaughtUp(gl);
       slice = performance.now();
+      pixels = 0;
     }
   }
   onProgress?.(94);
