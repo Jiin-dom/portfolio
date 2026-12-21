@@ -121,6 +121,34 @@ Not done, and why:
 - The ~500 ms hidden frame that compiles the shadow shaders is unchanged. three asks for each program's uniforms right after linking it, so they compile one at a time. Turning off `checkShaderErrors` only moved the wait to the next call. **Phase 4** (fewer shadow-casting variants) shrinks it.
 - `public/models-optimized/` (8 MB) is now only the script's input, but it still sits in `public/` and gets deployed. Moving it out belongs to **Phase 6** housekeeping.
 
+**Phase 4 done** (uncommitted), same machine. Draw calls per rendered frame, counted with every shadow map refreshing (the worst case):
+
+| View | Before | After |
+|---|---|---|
+| Top, day | 654 | **264** |
+| Front, day | 932 | **392** |
+| Angle, day | 694 | **295** |
+| Angle, night (lamp on) | ~920 | **295** while nothing moves, 413 while dragging under the lamp |
+| Front, night (lamp on) | not measured | **392** while nothing moves, 511 while dragging under the lamp |
+| Aquarium close-up | — | 194 |
+
+Startup got faster as a side effect: main-thread long tasks during loading went from ~1.5 s (worst ~500 ms) to **~0.85–1.0 s (worst ~190–330 ms)**, and the desk is ready in 2.8–3.1 s. Fewer shadow variants and no transmission pass left fewer shaders for the hidden warm-up frame to compile.
+
+What changed:
+- **The camera lens's transmission is gone** (`FitModel`). One small glass lens made three render every opaque object a second time, each frame, to refract it: about 190 draws in every view. A transparent clear coat that keeps the reflections replaces it. The lens is barely visible from any view (the Front view shows the back of the camera).
+- **Books draw 8 calls instead of 19.** A `BoxGeometry` draws its six faces separately even when they share a material. `slottedBox` groups the faces that look alike. The page block no longer casts a shadow, since the covers already outline it.
+- **`ShadowCull`**: the sun's shadow map spans the whole room, so every caster was redrawn into it, including the wall's 80 pieces in the Top view. Casters in the wall, shelf, aquarium and desk-item zones now cast only while their shadow could reach the view (bounding sphere plus 1.5 units). Toggling `castShadow` compiles nothing.
+- **`MergeStatic`** bakes static scenery into one mesh per distinct material look after it mounts. It wraps the wall's pen bin, pin tray, photo string, hanging plants, headphones, keyboard and a peg: 108 meshes become 19 merged ones plus the one-offs.
+- **Shadow maps refresh only when something in them moves.** `paceShadow` keeps a signature of the casters inside each light's shadow frustum (rounded, because the physics step rewrites resting items with 1e-16 noise). At night the lamp's pass now runs only while something under it moves. The leaves and window bars are marked `sunOnly`, since they sit above the lamp and the torch, which point down.
+- The flashlight's nine grip rings are one geometry.
+
+Not done, and why:
+- **Lighter mode ("Reduce effects") isn't at ≤ 250** in the worst case: it has the same draw count as full (Front 392). Its sun shadow refreshes at 30 Hz while active and 10 Hz while idle, so on average Front is about 310. Dropping small casters in that mode would save only ~38 draws and lose visible detail. The next real step is instancing (below).
+- **Instancing** the pinned notes (6 notes × 6 parts, animated, with pointer events) and the desk items (52 draws, each draggable, some with animated parts). Both need a component rewrite rather than a wrapper, because `MergeStatic` requires subtrees that never move or change material.
+- **Texture atlases**: not needed for the merges done so far, since every merge groups meshes that already share one look.
+- **The two drei `<Html>` overlays** stay. They aren't draw calls, and the aquarium's close-up view is already cheap.
+- The foliage and window-bar meshes still cost 7 main-pass draws with `colorWrite` off. three tests shadow casters against the main camera's layers, so they can't be hidden from the main pass without losing their shadows.
+
 ## 3. The plan
 
 Ordered by **impact on low-end devices ÷ effort**. Each phase is shippable on its own; measure after each one (see §5).
@@ -160,12 +188,12 @@ Ordered by **impact on low-end devices ÷ effort**. Each phase is shippable on i
 
 ### Phase 4: cut draw calls (~2–3 days)
 
-- [ ] **Merge static geometry** that never moves on its own (room shell, shelf, books, monitor stand, cork board frame) with `BufferGeometryUtils.mergeGeometries`, grouped by material.
-- [ ] **Instance repeated props** (paper clips, push pins, books, pegboard parts, pinboard sheets) with `InstancedMesh` or drei `<Instances>`.
+- [x] **Merge static geometry** that never moves on its own, grouped by material. *(Done for the wall scenery with `MergeStatic`, books with `slottedBox`, and the flashlight's rings. See Status.)*
+- [ ] **Instance repeated props** *(not yet; see Status)* (paper clips, push pins, books, pegboard parts, pinboard sheets) with `InstancedMesh` or drei `<Instances>`.
 - [ ] **Atlas** the many small canvas textures into one or two atlases so merged meshes can share a material.
-- [ ] Trim `castShadow` to the objects that cast visible shadows (the 49 sites today). Small flat items (clips, cards, sticky notes, sheets) can use a baked contact-shadow decal instead.
-- [ ] **Mount zones by view**: aquarium, pinboard wall and room interior render only in the views that see them (or use frustum-based `visible` toggles). Replace the two drei `<Html>` overlays with sprites or DOM outside the canvas.
-- [ ] Target: **≤ 250 draw calls** in balanced and ≤ 400 in full, across all views.
+- [x] Trim `castShadow` to the objects that cast visible shadows *(`ShadowCull` by view, shadow maps refresh only when something moves)* (the 49 sites today). Small flat items (clips, cards, sticky notes, sheets) can use a baked contact-shadow decal instead.
+- [x] **Mount zones by view** *(frustum culling already skipped off-screen meshes in the main pass; `ShadowCull` now covers the shadow pass)*: aquarium, pinboard wall and room interior render only in the views that see them (or use frustum-based `visible` toggles). Replace the two drei `<Html>` overlays with sprites or DOM outside the canvas.
+- [ ] Target: **≤ 250 draw calls** in balanced and ≤ 400 in full, across all views. *(Full: met, 264–392. Balanced: not yet, see Status.)*
 
 ### Phase 5: shrink downloads (~1 day)
 
