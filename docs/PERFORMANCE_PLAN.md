@@ -1,0 +1,195 @@
+# Portfolio performance plan
+
+Goal: the desk hero should load fast and hold a steady frame rate on low-end laptops and mid-range phones, without losing what makes it feel crafted on fast machines.
+
+Assessed 2026-12-21 on branch `codex/reduced-effects` (preview build on Vercel), by reading the code and measuring in a browser.
+
+---
+
+## 1. What was measured
+
+The test machine is **high-end**: 16 cores, RTX 3050 laptop GPU, 8 GB reported memory. A low-end laptop or mid-range Android phone is typically 4–6× slower on the CPU and 5–10× weaker on the GPU, so treat every number below as a best case.
+
+### Load
+
+| Metric | Value | Notes |
+|---|---|---|
+| Total transfer, first visit | **~8.9 MB** | GLB models alone are 6.9 MB |
+| JS transferred | ~600 KB (13 files) | Largest built chunk is 930 KB raw (three.js + drei + r3f) |
+| Images (PNG/JPG) | ~1.2 MB | `kyn (1).png` 271 KB, `me2.png` 157 KB, project PNGs |
+| Fonts | 177 KB (5 files) | 3 Google families, one with `opsz`+`wdth` axes |
+| First contentful paint (warm cache) | 216 ms | The HTML shell is fast |
+| Desk ready (warm cache) | **~4.0 s** | Time until the `desk-loading` class goes away |
+| Main-thread long tasks during startup | **~2.8 s total**; two at ~850 ms, two at ~460 ms | Shader compiles plus canvas texture generation. On a 4–6× slower CPU this becomes 10–17 s of frozen page |
+| Desk ready (cold, pane hidden) | 23 s | Inflated by background-tab throttling, but shows how long the page blocks |
+
+### Runtime (draw calls per frame)
+
+| View | Draw calls / frame | FPS on test machine |
+|---|---|---|
+| Top, idle, day | **~640** | 60 (p95 frame 17 ms) |
+| Front | **~1,020** | 57 (p95 frame **33 ms**) |
+| Angle, day | ~730 | 60 |
+| Angle, night | ~920 | 60 |
+| Angle, night + *Reduce effects* | ~790 | 60 |
+| Mobile 375×812 (DPR 2, canvas 750×1624) | ~610 | 58 |
+
+For comparison, a comfortable budget on mid-range mobile is roughly **100–250 draw calls**. The scene is 3–5× over that.
+
+### What that means
+
+1. **The scene redraws ~600–1,000 draw calls every frame, even when nothing moves.** `frameloop` is `"always"` while the hero is on screen, and the sun shadow map re-renders every frame at full quality. This drains battery and heats phones even when the user just reads the text.
+2. **The startup freeze is the most visible lag.** About 3 s of main-thread blocking on a fast machine is likely 10 s or more on a low-end one, with the loader frozen.
+3. **Downloads are heavy for a hero.** 6.9 MB of GLB with uncompressed geometry and embedded JPEG textures (no Draco/meshopt, no KTX2).
+4. **"Reduce effects" helps only a little** (~15% fewer draw calls). It drops DPR and sun shadow resolution, but every mesh, material, animation and zone still renders.
+5. **Low-end devices start at full quality.** `PerformanceMonitor` begins at DPR 2 and steps down only after several sampling windows, so the first seconds are the worst ones.
+
+---
+
+## 2. Where the cost comes from (code findings)
+
+| Area | Finding | File |
+|---|---|---|
+| Render loop | `frameloop="always"` while in view. 11 `useFrame` loops (lighting rig, foliage sway, aquarium ×2, room camera, wall pins, models, flashlight…) keep the scene "dirty" | `DeskCanvas.tsx:427`, `desk/*.tsx` |
+| Shadows | `shadows="percentage"` (PCF). Sun 2048² with `shadow-radius=10`, re-rendered every frame unless balanced. Lamp and flashlight spotlights add a full shadow pass each when lit (already skipped when dark: good). **49** `castShadow` sites | `lighting.tsx:136-174`, `Performance.tsx:80-100`, `flashlight.tsx:279` |
+| Draw calls | Each small object is its own mesh and material: books, pins, clips, pinboard sheets, room props. Only the wall pegs and aquarium bubbles are instanced | `wall.tsx`, `room.tsx`, `world.ts` |
+| Expensive materials | Fish use `MeshPhysicalMaterial` with **clearcoat + iridescence + bump**, one of three.js's costliest shaders | `aquarium.tsx:567` |
+| Startup CPU | `textures.ts` (1,130 lines) paints many canvas textures on the main thread up front (pinboard, monitor, phone, cork, fish skins…). Shaders compile synchronously in `Warmup` | `textures.ts`, `DeskCanvas.tsx:~140` |
+| Off-camera zones | Aquarium (1,276 lines), pinboard wall, monitor and room all mount and render from the start, even in the Top view where most aren't visible. Two drei `<Html>` overlays add DOM work each frame | `aquarium.tsx`, `wall.tsx`, `room.tsx` |
+| Pixel load | DPR up to 2 plus `antialias: true`. Mobile renders 750×1624 with MSAA | `DeskCanvas.tsx:405-427` |
+| Assets | `camera.glb` 2.0 MB, `plant.glb` 1.9 MB, `lamp.glb` 1.1 MB, `succulent.glb` 0.7 MB. JPEG textures inside, no geometry compression | `public/models-optimized/` |
+| JS | Three animation libraries ship (`gsap`, `motion`, `lenis`). three.js is imported as a namespace (`import * as THREE`) in many files | `package.json` |
+| Dead weight | `FreeformCanvas.tsx`, `sections/*`, `RibbonScene`, `FeaturesChapter`/`ProductChapter` aren't reachable from `page.tsx`. `public/` holds ~29 MB, including the raw `public/models/` (9.5 MB, superseded by `models-optimized`) and unused images (`mainbg.svg` 2.7 MB, `mesh-gradient.png`, `bg2.png`, `bgexp.png`, `hero-desk*.jpg`, `Jumpstart-Mockup.png`, `react.png`). This doesn't slow page load, but bloats deploys and the repo | various |
+
+---
+
+## Status
+
+**Phases 1–2 done** (uncommitted on `codex/reduced-effects`), measured on a local production build on the same machine:
+
+| | Before | After |
+|---|---|---|
+| Idle, full quality | ~600 calls × 60 fps (~38k calls/s) | 30 fps ambient, sun shadow at 15 Hz (~14k calls/s, **−63%**) |
+| Idle, Reduce effects | ~790 calls × 60 fps | 12 fps for 8 s, then **0** until the next input |
+| Idle, low-end tier | n/a (always started full) | 20 fps for 12 s, then **0** |
+| Phone (375×812, DPR 2) | 750×1624 canvas, MSAA, full quality | starts at **468×1015**, no MSAA, balanced; earns quality back only if it measures ≥ 58 fps |
+| While interacting | 60 fps | 60 fps (unchanged) |
+
+Deferred to Phase 4: unmounting the aquarium, monitor and pinboard outside their views.
+
+## 3. The plan
+
+Ordered by **impact on low-end devices ÷ effort**. Each phase is shippable on its own; measure after each one (see §5).
+
+### Phase 0: baseline and tooling (½ day)
+
+- [ ] Write down the §1 numbers, plus a run with Chrome DevTools **CPU 6× slowdown** and a real mid-range Android phone if one is available.
+- [ ] Extend the existing `?comparison` probe (`Performance.tsx`) so it also reports long-task time and time-to-ready, then reuse it for every phase.
+- [ ] Add a bundle analyzer run (`next build` with the experimental analyzer, or `@next/bundle-analyzer`) to see exactly what's in the 930 KB chunk.
+
+### Phase 1: stop rendering when nothing changes (biggest win, ~1 day)
+
+- [ ] Switch the canvas to **`frameloop="demand"`** and call `invalidate()` from interactions, camera tweens, drags and active animations. Ambient loops (foliage sway, fish, bubbles) either:
+  - run at a throttled 30 fps through a single shared ticker that calls `invalidate()`, or
+  - pause after ~3 s without user input and resume on pointer move or scroll.
+- [ ] Make the **sun shadow static**: `shadow.autoUpdate = false`, and set `needsUpdate = true` only when a desk item moves, the camera view changes, or day/night lerps. This halves draw calls on idle frames.
+- [ ] Expected: idle cost goes from ~600 calls × 60 fps to near zero. Battery and thermals improve on every device, and interaction frames get the whole budget.
+
+### Phase 2: pick the right quality from the first frame (~½ day)
+
+- [ ] Detect low-end devices before the first frame: `navigator.hardwareConcurrency <= 4`, `navigator.deviceMemory <= 4`, `matchMedia('(pointer: coarse)')`, small viewport, or `prefers-reduced-motion`. **Start those in balanced** instead of waiting for `PerformanceMonitor` to notice.
+- [ ] Cap DPR at **1.5 on mobile** (1.0 on the lowest tier), and turn off `antialias` when DPR ≥ 1.5 (pixel density already hides the jaggies).
+- [ ] Give "Reduce effects" (and the auto low tier) real weight:
+  - no lamp or flashlight shadows; sun shadow 512–1024², `shadow-radius` 2–4, or `BasicShadowMap`
+  - fish use `MeshStandardMaterial` (no clearcoat or iridescence)
+  - foliage, fish and bubble animations frozen or at 15–20 fps
+  - aquarium, monitor and pinboard detail unmounted until their view is active
+- [ ] Expected: low-end devices skip the janky first seconds and get a scene sized for them.
+
+### Phase 3: unblock startup (~1–2 days)
+
+- [ ] **Lazy-generate canvas textures**: paint only what the Top view shows up front. Pinboard, monitor, phone screen and fish skins generate when their zone first becomes visible, or during `requestIdleCallback`.
+- [ ] Move the heaviest canvas painting to an **`OffscreenCanvas` in a Web Worker** where the API allows it, then transfer it as an `ImageBitmap` to a `CanvasTexture`.
+- [ ] Compile shaders without blocking: `renderer.compileAsync(scene, camera)` (three ≥ r158, uses `KHR_parallel_shader_compile`), and spread `Warmup` over several frames instead of one big task.
+- [ ] Show the loader's progress from real milestones so the wait at least *feels* alive.
+- [ ] Expected: the ~2.8 s of long tasks drops below ~500 ms; desk-ready time roughly halves.
+
+### Phase 4: cut draw calls (~2–3 days)
+
+- [ ] **Merge static geometry** that never moves on its own (room shell, shelf, books, monitor stand, cork board frame) with `BufferGeometryUtils.mergeGeometries`, grouped by material.
+- [ ] **Instance repeated props** (paper clips, push pins, books, pegboard parts, pinboard sheets) with `InstancedMesh` or drei `<Instances>`.
+- [ ] **Atlas** the many small canvas textures into one or two atlases so merged meshes can share a material.
+- [ ] Trim `castShadow` to the objects that cast visible shadows (the 49 sites today). Small flat items (clips, cards, sticky notes, sheets) can use a baked contact-shadow decal instead.
+- [ ] **Mount zones by view**: aquarium, pinboard wall and room interior render only in the views that see them (or use frustum-based `visible` toggles). Replace the two drei `<Html>` overlays with sprites or DOM outside the canvas.
+- [ ] Target: **≤ 250 draw calls** in balanced and ≤ 400 in full, across all views.
+
+### Phase 5: shrink downloads (~1 day)
+
+- [ ] Re-encode the GLBs with **gltf-transform**:
+  ```powershell
+  npx @gltf-transform/cli optimize public/models-optimized/camera.glb public/models-optimized/camera.glb --compress meshopt --texture-compress webp --texture-size 1024
+  ```
+  (KTX2/ETC1S is even lighter on GPU memory if you add `KTX2Loader`.) With `useGLTF`, enable the meshopt decoder. Expect 6.9 MB → ~1.5–2 MB.
+- [ ] Load secondary models (gamepad, duck, elephant, succulent) **after** the desk is interactive, not in the critical loading path.
+- [ ] Convert project PNGs and `me2.png` to AVIF/WebP (or serve through `next/image` everywhere), sized to their display size.
+- [ ] Fonts: subset to Latin, check every weight and axis is used, and keep `display: swap`.
+- [ ] Expected: first visit drops from ~8.9 MB to roughly 3 MB, with a much faster ready time on 4G.
+
+### Phase 6: JS and housekeeping (~½–1 day)
+
+- [ ] Pick one motion library for DOM animation (`motion` *or* `gsap`). Disable `lenis` smooth scroll on touch devices, where native scrolling is smoother and cheaper.
+- [ ] Use the bundle analyzer from Phase 0 to confirm three.js is tree-shaken. Check that drei imports pull in only what they use.
+- [ ] Delete unreachable components (`FreeformCanvas`, `sections/*`, `RibbonScene`, unused chapters) and unused `public/` assets (raw `public/models/`, unused images). This shrinks deploys and the repo by ~15 MB or more.
+
+---
+
+## 4. Skills to use
+
+### Already installed here (no setup needed)
+
+| Skill | Use it for |
+|---|---|
+| `investigate-first` | Phase 0: rank the hypotheses with evidence before changing code |
+| `vercel-react-best-practices` | Phases 3 and 6: Next.js/React re-render, bundle and data-loading rules from Vercel |
+| `improve-animations` | Phases 1 and 2: audit every motion loop and decide what can idle, throttle or go |
+| `mobile-native` | Phase 2: mobile viewport, DPR and touch/scroll behaviour |
+| `safe-refactor` | Phase 4: merging and instancing geometry without changing how the desk looks |
+| `verify-and-stop` | After each phase: prove the budgets in §5 are met, nothing more |
+| `/code-review` | Before merging each phase |
+
+### Worth installing (found with `npx skills find`)
+
+| Skill | Installs | Why | Install |
+|---|---|---|---|
+| `cloudai-x/threejs-skills@threejs-performance` | 27.7K | Three.js-specific draw-call, shadow, instancing and texture guidance. The main one for Phases 1, 4 and 5 | `npx skills add cloudai-x/threejs-skills@threejs-performance -g -y` |
+| `cloudai-x/threejs-skills@threejs-react-three-fiber` | 27.2K | R3F patterns: `frameloop="demand"`, `invalidate`, `<Instances>`, `PerformanceMonitor`, drei usage | `npx skills add cloudai-x/threejs-skills@threejs-react-three-fiber -g -y` |
+| `addyosmani/web-quality-skills@core-web-vitals` | 41.4K | LCP/INP/CLS measurement and fixes, from a well-known web-performance author (Phases 0, 3 and 5) | `npx skills add addyosmani/web-quality-skills@core-web-vitals -g -y` |
+| `vercel-labs/agent-skills@vercel-optimize` | 167K | Official Vercel skill for deploy-side optimization (caching headers, image optimization) on your Vercel project | `npx skills add vercel-labs/agent-skills@vercel-optimize -g -y` |
+
+**Skipped on purpose:** results hosted on `*.surge.sh` (e.g. `threejs-webgl-pro.surge.sh@gsap-performance`, `seo-audit-pro.surge.sh@core-web-vitals`). They show very high install counts but come from anonymous static hosts, not GitHub repos you can inspect. Also skipped: anything under ~1K installs. I checked install counts and authors but not GitHub stars, so glance at each repo before installing.
+
+---
+
+## 5. Budgets (definition of done)
+
+Measure with `?comparison`, DevTools (CPU 6× slowdown, "Fast 4G") and, ideally, one real mid-range Android phone.
+
+| Metric | Today (fast machine) | Target |
+|---|---|---|
+| First-visit transfer | ~8.9 MB | **≤ 3 MB** |
+| Desk ready, warm cache | ~4.0 s | **≤ 2 s** (≤ 5 s at CPU 6×) |
+| Startup long tasks | ~2.8 s, worst 850 ms | **≤ 500 ms total, none > 200 ms** |
+| Draw calls, balanced, any view | 610–1,020 | **≤ 250** |
+| Draw calls, full, any view | 640–1,020 | **≤ 400** |
+| GPU work when idle (no input for 3 s) | full scene at 60 fps | **≈ 0** (demand rendering) |
+| Low-end p95 frame time during interaction | not measured | **≤ 33 ms** (steady 30 fps or better) |
+| Mobile canvas size | 750×1624 (DPR 2) + MSAA | DPR ≤ 1.5, no MSAA |
+
+---
+
+## 6. Suggested order
+
+1. Phase 0 → **Phase 1** → **Phase 2**: fastest, biggest relief for low-end devices. Ship as one PR.
+2. **Phase 5** (assets) can run in parallel with anything; it touches only `public/` and the loader setup.
+3. **Phase 3** (startup), then **Phase 4** (draw calls): the deepest work, best done one zone at a time (desk → wall → aquarium → room).
+4. **Phase 6** last, as cleanup.
