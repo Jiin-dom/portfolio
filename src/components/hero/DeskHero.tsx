@@ -503,7 +503,7 @@ export function DeskHero() {
             aria-label="Developing the desk"
           >
             <div className="desk-print__photo">
-              <Image src="/images/me2.png" alt="" fill preload unoptimized />
+              <Image src="/images/me2.webp" alt="" fill preload unoptimized />
             </div>
             <p className="desk-print__caption">{ready ? "it's me, JD" : "developing…"}</p>
             <p className="desk-print__tag">{ready ? "’26" : `${Math.round(load)}%`}</p>

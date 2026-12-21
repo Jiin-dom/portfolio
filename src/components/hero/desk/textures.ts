@@ -600,7 +600,7 @@ export type DeskTextures = Awaited<ReturnType<typeof buildTextures>>;
 
 export async function buildTextures() {
   const f = readFonts();
-  const [me] = await Promise.all([loadImage("/images/me2.png"), loadFonts(f)]);
+  const [me] = await Promise.all([loadImage("/images/me2.webp"), loadFonts(f)]);
 
   return {
     mat: matTexture(f, 7.6, 5.2),
