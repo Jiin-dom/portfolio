@@ -92,10 +92,34 @@ What changed:
 - The four foliage shadow textures paint after mount, one per task, at 512 px instead of 1024 px.
 
 Still left, and where it moves to:
-- One ~450–600 ms upload of the camera model's diffuse texture (1024² sRGB with runtime mipmap generation). **Phase 5**: KTX2 textures ship precomputed mipmaps.
+- One ~450–600 ms texture upload. It looked like the camera's diffuse texture, but Phase 5 traced it to a GPU upload backlog (see below) and fixed it.
 - A ~450–550 ms hidden warm frame compiling the shadow depth shaders. three can't compile those in parallel; trimming `castShadow` variety (**Phase 4**) shrinks it.
 - Moving canvas painting to an `OffscreenCanvas` worker wasn't needed: painting is no longer among the large blocks.
 - In a background tab the desk waits until the tab is shown. R3F sizes the canvas through a `ResizeObserver`, which browsers pause for hidden tabs. This happened before Phase 3 too.
+
+**Phase 5 done** (uncommitted), same machine, production build:
+
+| | Before | After |
+|---|---|---|
+| First-visit transfer | ~8.9 MB | **~3.0 MB** |
+| GLB models | 8.2 MB raw, ~6.9 MB transferred | **2.6 MB raw, ~2.1 MB transferred** |
+| Images the desk loads | ~1.2 MB of PNG | **~100 KB of WebP** |
+| Main-thread long tasks during startup | ~1.8 s, worst ~500 ms | **~1.5 s**, worst ~500 ms (the shadow warm-up only) |
+| Desk ready (localhost, so no network time) | 3.3–3.5 s | **3.1–3.3 s** |
+
+On a real connection the smaller downloads matter far more than on localhost: on 4G the models alone drop from roughly 15 s to under 5 s.
+
+What changed:
+- `npm run models` (`scripts/compress-models.mjs`, gltf-transform) builds `public/models-web/` from `public/models-optimized/`. It removes the camera strap the app hid anyway, resizes textures (1024 color on the camera, lamp and plant; 512 for normal and roughness maps and for the small wall props), re-encodes them as WebP, and meshopt-compresses geometry. drei's `useGLTF` already decodes meshopt and WebP, so the loader needed no changes. The gamepad keeps float positions because the app crops it by position. The crop now reads attributes through `getComponent`, so it handles compressed normals and UVs.
+- The project screenshots and the portrait are WebP (88–94% smaller). `next/image` already served optimized formats wherever it wasn't marked `unoptimized`, but the desk's canvas textures and the hero portrait loaded the raw PNGs.
+- Fonts needed no change: `next/font` already self-hosts Latin subsets with `display: swap`, and only the Latin files are preloaded.
+- **The upload stall from Phase 3 is fixed.** It wasn't any one texture: reversing the upload order moved it to a different texture, and each texture uploaded on its own in under 25 ms. Uploads are queued for the GPU process, and once enough piled up, the next upload blocked the page until the GPU caught up. `warmScene` now places a GPU fence after every ~3 megapixels (or 8 ms) of uploads and waits for it across tasks, so the page never blocks on a backlog.
+
+Not done, and why:
+- KTX2/Basis textures: they'd need the `toktx` binary and a transcoder in the page. With the upload stall fixed, WebP already covers what KTX2 was meant to solve here. KTX2's remaining benefit is GPU memory (roughly 4–6× less), so it's worth revisiting if low-memory phones crash.
+- Loading the wall models after the desk becomes interactive: they're now ~560 KB together, and deferring them would bring back the first-show compile hitch that Phase 3 removed.
+- The ~500 ms hidden frame that compiles the shadow shaders is unchanged. three asks for each program's uniforms right after linking it, so they compile one at a time. Turning off `checkShaderErrors` only moved the wait to the next call. **Phase 4** (fewer shadow-casting variants) shrinks it.
+- `public/models-optimized/` (8 MB) is now only the script's input, but it still sits in `public/` and gets deployed. Moving it out belongs to **Phase 6** housekeeping.
 
 ## 3. The plan
 
@@ -145,14 +169,14 @@ Ordered by **impact on low-end devices ÷ effort**. Each phase is shippable on i
 
 ### Phase 5: shrink downloads (~1 day)
 
-- [ ] Re-encode the GLBs with **gltf-transform**:
+- [x] Re-encode the GLBs with **gltf-transform** (done as `npm run models`, see Status):
   ```powershell
   npx @gltf-transform/cli optimize public/models-optimized/camera.glb public/models-optimized/camera.glb --compress meshopt --texture-compress webp --texture-size 1024
   ```
   (KTX2/ETC1S is even lighter on GPU memory if you add `KTX2Loader`.) With `useGLTF`, enable the meshopt decoder. Expect 6.9 MB → ~1.5–2 MB.
-- [ ] Load secondary models (gamepad, duck, elephant, succulent) **after** the desk is interactive, not in the critical loading path.
-- [ ] Convert project PNGs and `me2.png` to AVIF/WebP (or serve through `next/image` everywhere), sized to their display size.
-- [ ] Fonts: subset to Latin, check every weight and axis is used, and keep `display: swap`.
+- [ ] Load secondary models (gamepad, duck, elephant, succulent) **after** the desk is interactive, not in the critical loading path. *(Skipped: ~560 KB now, and deferring brings back first-show compile hitches.)*
+- [x] Convert project PNGs and `me2.png` to AVIF/WebP (or serve through `next/image` everywhere), sized to their display size.
+- [x] Fonts: subset to Latin, check every weight and axis is used, and keep `display: swap`. *(Already the case with `next/font`.)*
 - [ ] Expected: first visit drops from ~8.9 MB to roughly 3 MB, with a much faster ready time on 4G.
 
 ### Phase 6: JS and housekeeping (~½–1 day)
