@@ -127,6 +127,16 @@ export const projects = [
     ],
     href: "https://github.com/Jiin-dom/MealsOnWheels-Final.git",
   },
+  {
+    slug: "shuttleq",
+    title: "ShuttleQ",
+    description:
+      "A fair queue for badminton open play, where everyone gets the same number of games. It calls players to courts, keeps score, splits costs, runs mini-tournaments, and works offline.",
+    image: "/images/shuttleq.webp",
+    tools: ["React", "TypeScript", "Vite", "PWA", "HTML", "CSS"],
+    /* the repo is private; set its URL here once it is public and the GitHub button appears */
+    href: null,
+  },
 ] as const;
 
 export const quote =

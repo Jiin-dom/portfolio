@@ -157,9 +157,12 @@ export function Room(props: LampProps) {
 
 const BOOK_W = 2.0;
 const COVER = 0.05;
-const THICK = [0.56, 0.48, 0.62, 0.5, 0.58];
-const HEIGHT = [3.1, 2.9, 3.3, 3.0, 3.2];
+/* one entry per project: a project without a size here has no place on the shelf */
+const THICK = [0.56, 0.48, 0.62, 0.5, 0.58, 0.52];
+const HEIGHT = [3.1, 2.9, 3.3, 3.0, 3.2, 2.95];
 const OPEN_SECONDS = 1.7;
+/* the dimming backdrop hangs this far behind the open book */
+const DIM_GAP = 1.2;
 
 const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 const phase = (p: number, a: number, b: number) => ease(THREE.MathUtils.clamp((p - a) / (b - a), 0, 1));
@@ -351,6 +354,19 @@ class ShelfAnim {
     this.active = i;
   }
 
+  /* how far out a book can sit and still clear the shelved spines, with room for the dimming backdrop between */
+  private clearance(camera: THREE.PerspectiveCamera, fwd: THREE.Vector3) {
+    let nearest = Infinity;
+    this.slots.forEach((slot, i) => {
+      for (const end of [-0.5, 0.5]) {
+        const depth = this.tmp.present.copy(slot).setY(slot.y + end * HEIGHT[i]).sub(camera.position).dot(fwd);
+        /* behind the camera: nothing to clear */
+        if (depth > 0) nearest = Math.min(nearest, depth);
+      }
+    });
+    return Math.max(nearest - DIM_GAP - 0.3, 2);
+  }
+
   step(camera: THREE.PerspectiveCamera, aspect: number, delta: number, reduced: boolean, night: boolean, pointer: THREE.Vector2, link: SceneLink) {
     const { tmp } = this;
     const dt = Math.min(delta, 1 / 30);
@@ -359,8 +375,11 @@ class ShelfAnim {
     const tanHalf = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
     const widthFrac = aspect < 1 ? 0.92 : 0.5;
     const openW = BOOK_W * 2.1;
-    const dist = Math.max(openW / (widthFrac * 2 * tanHalf * aspect), 3.4 / (0.7 * 2 * tanHalf));
+    const fit = Math.max(openW / (widthFrac * 2 * tanHalf * aspect), 3.4 / (0.7 * 2 * tanHalf));
     camera.getWorldDirection(tmp.fwd);
+    /* a narrow or zoomed-in view would fit the book behind the shelf: hold it in front, shrunk to look the same size */
+    const dist = Math.min(fit, this.clearance(camera, tmp.fwd));
+    const scale = dist / fit;
     tmp.right.set(1, 0, 0).applyQuaternion(camera.quaternion);
 
     let dimAmount = 0;
@@ -389,9 +408,10 @@ class ShelfAnim {
       tmp.present
         .copy(camera.position)
         .addScaledVector(tmp.fwd, dist)
-        .addScaledVector(tmp.right, -(BOOK_W / 2) * (1 - s3));
+        .addScaledVector(tmp.right, -(BOOK_W / 2) * scale * (1 - s3));
       tmp.pos.lerp(tmp.present, s2);
       g.position.copy(tmp.pos);
+      g.scale.setScalar(THREE.MathUtils.lerp(1, scale, s2));
       tmp.q.copy(this.shelfQ).slerp(camera.quaternion, s2);
       g.quaternion.copy(tmp.q);
       const cover = g.getObjectByName(`cover-${i}`);
@@ -409,7 +429,7 @@ class ShelfAnim {
       mat.opacity = dimAmount * 0.55;
       const live = dimAmount > 0.01;
       this.dim.visible = live;
-      this.dim.position.copy(camera.position).addScaledVector(tmp.fwd, live ? dist + 1.2 : -50);
+      this.dim.position.copy(camera.position).addScaledVector(tmp.fwd, live ? dist + DIM_GAP : -50);
       this.dim.quaternion.copy(camera.quaternion);
     }
   }

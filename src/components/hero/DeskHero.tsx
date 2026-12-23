@@ -624,9 +624,11 @@ export function DeskHero() {
             <button type="button" className="desk-chip" aria-label="Next project" onClick={() => setOpenProject((openProject + 1) % projects.length)}>
               <ArrowRight aria-hidden />
             </button>
-            <a className="desk-chip" href={reading.href} target="_blank" rel="noopener noreferrer">
-              GitHub <ArrowUpRight aria-hidden />
-            </a>
+            {reading.href && (
+              <a className="desk-chip" href={reading.href} target="_blank" rel="noopener noreferrer">
+                GitHub <ArrowUpRight aria-hidden />
+              </a>
+            )}
             <button type="button" className="desk-chip" onClick={() => setOpenProject(null)}>
               <X aria-hidden /> Close
             </button>

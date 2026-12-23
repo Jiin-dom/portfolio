@@ -619,7 +619,7 @@ export async function buildTextures() {
 
 /* ── Project books on the desk shelf ── */
 
-export const BOOK_COLORS = ["#2f5a40", "#9c3d22", "#e7dcc6", "#1f2d44", "#b8862f"] as const;
+export const BOOK_COLORS = ["#2f5a40", "#9c3d22", "#e7dcc6", "#1f2d44", "#b8862f", "#13307a"] as const;
 
 function inkFor(bg: string) {
   return bg === "#e7dcc6" ? INK : "#f6ecdb";
@@ -656,7 +656,7 @@ export type BookProject = {
   title: string;
   description: string;
   tools: readonly string[];
-  href: string;
+  href: string | null;
   image: string;
 };
 
