@@ -79,7 +79,7 @@ export const projects = [
     title: "ABC Cars Portal",
     description:
       "A used car sales portal where users can register, search by brand, model, manufacturing and registration data, and price range. Users can also post a car for sale and bid on listings.",
-    image: "/images/abcars.png",
+    image: "/images/abcars.webp",
     tools: ["Spring Boot", "MySQL", "HTML", "CSS", "JavaScript"],
     href: "https://github.com/Jiin-dom/abc-cars-portal.git",
   },
@@ -88,7 +88,7 @@ export const projects = [
     title: "Know Your Neighborhood",
     description:
       "Neighborhood platform with social login. Facebook Login API powers authentication through existing OAuth providers.",
-    image: "/images/kyn (1).png",
+    image: "/images/kyn (1).webp",
     tools: ["React", "REST API", "OAuth", "Spring Boot", "MySQL", "HTML", "CSS", "JavaScript"],
     href: "https://github.com/Jiin-dom/know-your-neighborhood.git",
   },
@@ -97,7 +97,7 @@ export const projects = [
     title: "ABC Jobs",
     description:
       "A jobs and community site where users register, log in, recover passwords, search jobs and people, apply, post threads, and publish job offerings.",
-    image: "/images/abcjobs.png",
+    image: "/images/abcjobs.webp",
     tools: ["Spring Boot", "Spring Security", "MySQL", "HTML", "CSS", "JavaScript"],
     href: "https://github.com/Jiin-dom/ABC-Jobs-Portal.git",
   },
@@ -106,7 +106,7 @@ export const projects = [
     title: "Jumpstart E-commerce",
     description:
       "A mobile e-commerce app focused on customer experience, with cart, loyalty program, and PayPal payment gateway.",
-    image: "/images/Jumpstart-Mockup (3).png",
+    image: "/images/Jumpstart-Mockup (3).webp",
     tools: ["React JS", "REST API", "JWT", "Spring Boot", "MySQL", "PayPal API"],
     href: "https://github.com/Jiin-dom/E-commerce-Mobile-App.git",
   },
@@ -115,7 +115,7 @@ export const projects = [
     title: "Meals On Wheels",
     description:
       "Charity food delivery for adults unable to cook. Location-aware menus via Distance Matrix API, category filters, rider assignment, donor payments through PayPal, and admin oversight.",
-    image: "/images/mealsonwheelhomepage (1).png",
+    image: "/images/mealsonwheelhomepage (1).webp",
     tools: [
       "React JS",
       "Spring Boot",
@@ -126,6 +126,16 @@ export const projects = [
       "Google Distance Matrix API",
     ],
     href: "https://github.com/Jiin-dom/MealsOnWheels-Final.git",
+  },
+  {
+    slug: "shuttleq",
+    title: "ShuttleQ",
+    description:
+      "A fair queue for badminton open play, where everyone gets the same number of games. It calls players to courts, keeps score, splits costs, runs mini-tournaments, and works offline.",
+    image: "/images/shuttleq.webp",
+    tools: ["React", "TypeScript", "Vite", "PWA", "HTML", "CSS"],
+    /* the repo is private; set its URL here once it is public and the GitHub button appears */
+    href: null,
   },
 ] as const;
 

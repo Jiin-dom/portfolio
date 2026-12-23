@@ -61,6 +61,7 @@ HTML, CSS, JavaScript, React, Bootstrap, Java, Spring, Spring Boot, REST API, My
 3. **ABC Jobs** — LinkedIn-like jobs/community portal. Spring Boot, Spring Security, MySQL. https://github.com/Jiin-dom/ABC-Jobs-Portal.git
 4. **Jumpstart E-commerce** — Mobile e-commerce (cart, loyalty, PayPal). React, REST API, JWT, Spring Boot, MySQL, PayPal API. https://github.com/Jiin-dom/E-commerce-Mobile-App.git
 5. **Meals On Wheels** — Charity meal delivery with Distance Matrix + PayPal. React, Spring Boot, MySQL, REST, JWT, PayPal, Google Distance Matrix API. https://github.com/Jiin-dom/MealsOnWheels-Final.git
+6. **ShuttleQ** — Fair queue for badminton open play (equal games, scoring, cost split, mini-tournaments, offline). React, TypeScript, Vite, PWA. Private repo: https://github.com/Jiin-dom/ShuttleQ-Badminton-App
 
 ## Constraints
 

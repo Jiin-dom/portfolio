@@ -3,6 +3,7 @@
 import { useFrame, useThree } from "@react-three/fiber";
 import { useMemo, useState } from "react";
 import * as THREE from "three";
+import { paceShadow, type ShadowPace } from "./Performance";
 
 /*
  * Desk lamp placement. In the glTF the shade points along local -z and the
@@ -53,6 +54,13 @@ class LightRig {
   private lamp = 0;
   private onAt = -1;
   private clock = 0;
+  private shadowClock: ShadowPace = { t: 0 };
+  /* lamp shadow refreshes per second; Infinity renders it every frame */
+  private shadowHz = Infinity;
+
+  pace(hz: number) {
+    this.shadowHz = hz;
+  }
 
   attach(kind: "hemi" | "sun" | "glow", light: THREE.Light | null) {
     if (kind === "hemi") this.hemi = light as THREE.HemisphereLight | null;
@@ -110,22 +118,23 @@ class LightRig {
     if (this.spot) {
       this.spot.intensity = 30 * this.lamp;
       /*
-       * Skip the lamp's shadow pass while it is dark. castShadow stays on so no
-       * shader recompiles, and the map must exist first: lit materials sample it.
+       * Skip the lamp's shadow pass while it is dark, and pace it on the lighter
+       * budget. castShadow stays on so no shader recompiles.
        */
-      this.spot.shadow.autoUpdate = this.lamp > 0 || this.spot.shadow.map === null;
+      paceShadow(this.spot, this.lamp > 0, this.shadowHz, this.shadowClock, dt);
     }
     if (this.glow) this.glow.intensity = 9 * this.lamp;
     if (this.bulbMat) this.bulbMat.emissiveIntensity = 6 * this.lamp;
   }
 }
 
-export function Lighting({ night, reduced }: { night: boolean; reduced: boolean }) {
+export function Lighting({ night, reduced, balanced }: { night: boolean; reduced: boolean; balanced: boolean }) {
   const scene = useThree((s) => s.scene);
   const [rig] = useState(() => new LightRig());
   const shadowSize = useMemo(() => [1024, 1024] as [number, number], []);
 
   useFrame((_, delta) => {
+    rig.pace(balanced ? 10 : Infinity);
     rig.findBulb(scene);
     rig.step(scene, night, reduced, delta);
   });

@@ -1,9 +1,11 @@
 "use client";
 
 import { useFrame, useThree } from "@react-three/fiber";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { DESK } from "./constants";
+import { paceShadow, type ShadowPace } from "./Performance";
 
 /*
  * Shared between the flashlight and the project shelf: the shelf publishes
@@ -35,7 +37,17 @@ const CLICK = [0, 1, 0.15, 1, 0.4, 1];
 
 /* A machined aluminium torch; the head points along local +z. */
 function TorchModel({ lensRef }: { lensRef: (m: THREE.MeshStandardMaterial | null) => void }) {
-  const knurl = useMemo(() => Array.from({ length: 9 }, (_, i) => -0.55 + i * 0.09), []);
+  /* the nine grip rings in one geometry: one draw instead of nine, in every pass */
+  const knurl = useMemo(
+    () =>
+      mergeGeometries(
+        Array.from({ length: 9 }, (_, i) =>
+          new THREE.TorusGeometry(R * 0.93, 0.012, 8, 40).rotateX(Math.PI / 2).translate(0, 0, -0.55 + i * 0.09),
+        ),
+      )!,
+    [],
+  );
+  useEffect(() => () => knurl.dispose(), [knurl]);
   const body = <meshStandardMaterial color="#4a4e54" metalness={0.35} roughness={0.42} />;
   return (
     <group>
@@ -45,12 +57,9 @@ function TorchModel({ lensRef }: { lensRef: (m: THREE.MeshStandardMaterial | nul
         {body}
       </mesh>
       {/* grip rings */}
-      {knurl.map((z) => (
-        <mesh key={z} rotation={[Math.PI / 2, 0, 0]} position={[0, 0, z]}>
-          <torusGeometry args={[R * 0.93, 0.012, 8, 40]} />
-          <meshStandardMaterial color="#1c1d1f" metalness={0.7} roughness={0.5} />
-        </mesh>
-      ))}
+      <mesh geometry={knurl}>
+        <meshStandardMaterial color="#1c1d1f" metalness={0.7} roughness={0.5} />
+      </mesh>
       {/* tail cap + rubber switch */}
       <mesh rotation={[Math.PI / 2, 0, 0]} position={[0, 0, -0.9]}>
         <cylinderGeometry args={[R, R, 0.16, 40]} />
@@ -92,6 +101,13 @@ class FlashRig {
   private light = 0;
   private onAt = -1;
   private clock = 0;
+  private shadowClock: ShadowPace = { t: 0 };
+  /* torch shadow refreshes per second; Infinity renders it every frame */
+  private shadowHz = Infinity;
+
+  pace(hz: number) {
+    this.shadowHz = hz;
+  }
   private aim = new THREE.Vector3();
   private homeQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, FLASH_YAW, 0));
   private ray = new THREE.Raycaster();
@@ -222,8 +238,8 @@ class FlashRig {
       this.spot.target.position.copy(this.aim);
       this.spot.target.updateMatrixWorld();
       this.spot.intensity = 3.2 * Math.max(4, this.aim.distanceTo(tmp.lensPos)) * this.light;
-      /* a dark torch skips its shadow pass once the map exists (lit materials sample it) */
-      this.spot.shadow.autoUpdate = this.spot.intensity > 0 || this.spot.shadow.map === null;
+      /* a dark torch skips its shadow pass once the map exists; the lighter budget paces it */
+      paceShadow(this.spot, this.spot.intensity > 0, this.shadowHz, this.shadowClock, dt);
     }
     /* short-range fill so the torch in hand reads as metal, not a silhouette */
     if (this.fill) {
@@ -237,16 +253,20 @@ type Props = {
   link: SceneLink;
   held: boolean;
   reduced: boolean;
+  balanced: boolean;
   home: THREE.Vector3;
   onToggle: () => void;
   onHover: (on: boolean) => void;
 };
 
-export function Flashlight({ link, held, reduced, home, onToggle, onHover }: Props) {
+export function Flashlight({ link, held, reduced, balanced, home, onToggle, onHover }: Props) {
   const camera = useThree((s) => s.camera) as THREE.PerspectiveCamera;
   const [rig] = useState(() => new FlashRig());
 
-  useFrame((state, delta) => rig.step(camera, state.pointer, link, held, reduced, delta, home));
+  useFrame((state, delta) => {
+    rig.pace(balanced ? 20 : Infinity);
+    rig.step(camera, state.pointer, link, held, reduced, delta, home);
+  });
 
   return (
     <>

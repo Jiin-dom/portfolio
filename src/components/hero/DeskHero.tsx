@@ -503,7 +503,7 @@ export function DeskHero() {
             aria-label="Developing the desk"
           >
             <div className="desk-print__photo">
-              <Image src="/images/me2.png" alt="" fill preload unoptimized />
+              <Image src="/images/me2.webp" alt="" fill preload unoptimized />
             </div>
             <p className="desk-print__caption">{ready ? "it's me, JD" : "developing…"}</p>
             <p className="desk-print__tag">{ready ? "’26" : `${Math.round(load)}%`}</p>
@@ -537,8 +537,13 @@ export function DeskHero() {
               <>
                 <p className="desk-caption__title">{focus.label}</p>
                 {focus.href && (
-                  <a className="pointer-events-auto desk-caption__link" href={focus.href}>
-                    Write to me <ArrowUpRight aria-hidden />
+                  <a
+                    className="pointer-events-auto desk-caption__link"
+                    href={focus.href}
+                    {...(/^(mailto|tel):/.test(focus.href) ? {} : { target: "_blank", rel: "noopener noreferrer" })}
+                  >
+                    {focus.href.startsWith("mailto:") ? "Write to me" : focus.href.startsWith("tel:") ? "Call me" : "Open"}{" "}
+                    <ArrowUpRight aria-hidden />
                   </a>
                 )}
               </>
@@ -619,9 +624,11 @@ export function DeskHero() {
             <button type="button" className="desk-chip" aria-label="Next project" onClick={() => setOpenProject((openProject + 1) % projects.length)}>
               <ArrowRight aria-hidden />
             </button>
-            <a className="desk-chip" href={reading.href} target="_blank" rel="noopener noreferrer">
-              GitHub <ArrowUpRight aria-hidden />
-            </a>
+            {reading.href && (
+              <a className="desk-chip" href={reading.href} target="_blank" rel="noopener noreferrer">
+                GitHub <ArrowUpRight aria-hidden />
+              </a>
+            )}
             <button type="button" className="desk-chip" onClick={() => setOpenProject(null)}>
               <X aria-hidden /> Close
             </button>

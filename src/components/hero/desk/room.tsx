@@ -157,9 +157,12 @@ export function Room(props: LampProps) {
 
 const BOOK_W = 2.0;
 const COVER = 0.05;
-const THICK = [0.56, 0.48, 0.62, 0.5, 0.58];
-const HEIGHT = [3.1, 2.9, 3.3, 3.0, 3.2];
+/* one entry per project: a project without a size here has no place on the shelf */
+const THICK = [0.56, 0.48, 0.62, 0.5, 0.58, 0.52];
+const HEIGHT = [3.1, 2.9, 3.3, 3.0, 3.2, 2.95];
 const OPEN_SECONDS = 1.7;
+/* the dimming backdrop hangs this far behind the open book */
+const DIM_GAP = 1.2;
 
 const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 const phase = (p: number, a: number, b: number) => ease(THREE.MathUtils.clamp((p - a) / (b - a), 0, 1));
@@ -181,8 +184,44 @@ type ShelfProps = {
 /* click-on stutter for the flashlight, sampled every 60ms */
 const TORCH_FLICKER = [0, 1, 0.1, 0.8, 0.25, 1];
 
+/*
+ * A box whose faces (+x, -x, +y, -y, +z, -z) are drawn with `slots[face]`.
+ * Faces sharing a slot form one group, so one draw call: a plain BoxGeometry
+ * draws all six faces separately, even when they share a material.
+ */
+function slottedBox(w: number, h: number, d: number, slots: readonly number[]) {
+  const box = new THREE.BoxGeometry(w, h, d);
+  const index = box.index!.array;
+  const order: number[] = [];
+  box.clearGroups();
+  for (let slot = 0, start = 0; slot <= Math.max(...slots); slot++) {
+    slots.forEach((s, face) => {
+      if (s === slot) for (let k = 0; k < 6; k++) order.push(index[face * 6 + k]);
+    });
+    box.addGroup(start, order.length - start, slot);
+    start = order.length;
+  }
+  box.setIndex(order);
+  return box;
+}
+
+function useSlottedBox(w: number, h: number, d: number, slots: readonly number[]) {
+  const [a, b, c, e, f, g] = slots;
+  const geometry = useMemo(() => slottedBox(w, h, d, [a, b, c, e, f, g]), [w, h, d, a, b, c, e, f, g]);
+  useEffect(() => () => geometry.dispose(), [geometry]);
+  return geometry;
+}
+
+/* face slots: the pages' right-hand side, the spine's printed face, the cover's front and inside */
+const PAGES_SLOTS = [0, 0, 0, 0, 1, 0] as const;
+const SPINE_SLOTS = [0, 1, 0, 0, 0, 0] as const;
+const COVER_SLOTS = [0, 0, 0, 0, 1, 2] as const;
+
 function Book({ tex, edge, index, h, t }: { tex: BookTextures["books"][number]; edge: THREE.Texture; index: number; h: number; t: number }) {
   const cloth = <meshStandardMaterial color={tex.color} roughness={0.85} />;
+  const pages = useSlottedBox(BOOK_W - 0.1, h - 0.14, t - COVER * 2, PAGES_SLOTS);
+  const spine = useSlottedBox(0.06, h, t, SPINE_SLOTS);
+  const cover = useSlottedBox(BOOK_W, h, COVER, COVER_SLOTS);
   return (
     <>
       {/* back cover */}
@@ -190,36 +229,22 @@ function Book({ tex, edge, index, h, t }: { tex: BookTextures["books"][number]; 
         <boxGeometry args={[BOOK_W, h, COVER]} />
         {cloth}
       </mesh>
-      {/* text block; +z face is the right-hand page */}
-      <mesh position={[(BOOK_W - 0.1) / 2 + 0.04, 0, 0]} castShadow receiveShadow>
-        <boxGeometry args={[BOOK_W - 0.1, h - 0.14, t - COVER * 2]} />
+      {/* text block; +z face is the right-hand page. The covers already outline its shadow. */}
+      <mesh position={[(BOOK_W - 0.1) / 2 + 0.04, 0, 0]} geometry={pages} receiveShadow>
         <meshStandardMaterial attach="material-0" map={edge} roughness={0.95} />
-        <meshStandardMaterial attach="material-1" map={edge} roughness={0.95} />
-        <meshStandardMaterial attach="material-2" map={edge} roughness={0.95} />
-        <meshStandardMaterial attach="material-3" map={edge} roughness={0.95} />
-        <meshStandardMaterial attach="material-4" map={tex.right} roughness={0.9} />
-        <meshStandardMaterial attach="material-5" map={edge} roughness={0.95} />
+        <meshStandardMaterial attach="material-1" map={tex.right} roughness={0.9} />
       </mesh>
       {/* spine */}
-      <mesh position={[-0.03, 0, 0]} castShadow receiveShadow>
-        <boxGeometry args={[0.06, h, t]} />
+      <mesh position={[-0.03, 0, 0]} geometry={spine} castShadow receiveShadow>
         <meshStandardMaterial attach="material-0" color={tex.color} roughness={0.85} />
         <meshStandardMaterial attach="material-1" map={tex.spine} roughness={0.8} />
-        <meshStandardMaterial attach="material-2" color={tex.color} roughness={0.85} />
-        <meshStandardMaterial attach="material-3" color={tex.color} roughness={0.85} />
-        <meshStandardMaterial attach="material-4" color={tex.color} roughness={0.85} />
-        <meshStandardMaterial attach="material-5" color={tex.color} roughness={0.85} />
       </mesh>
       {/* front cover, hinged on the spine */}
       <group name={`cover-${index}`} position={[0, 0, t / 2]}>
-        <mesh position={[BOOK_W / 2, 0, -COVER / 2]} castShadow receiveShadow>
-          <boxGeometry args={[BOOK_W, h, COVER]} />
+        <mesh position={[BOOK_W / 2, 0, -COVER / 2]} geometry={cover} castShadow receiveShadow>
           <meshStandardMaterial attach="material-0" color={tex.color} roughness={0.85} />
-          <meshStandardMaterial attach="material-1" color={tex.color} roughness={0.85} />
-          <meshStandardMaterial attach="material-2" color={tex.color} roughness={0.85} />
-          <meshStandardMaterial attach="material-3" color={tex.color} roughness={0.85} />
-          <meshStandardMaterial attach="material-4" map={tex.cover} roughness={0.85} />
-          <meshStandardMaterial attach="material-5" map={tex.left} roughness={0.9} />
+          <meshStandardMaterial attach="material-1" map={tex.cover} roughness={0.85} />
+          <meshStandardMaterial attach="material-2" map={tex.left} roughness={0.9} />
         </mesh>
       </group>
     </>
@@ -329,6 +354,19 @@ class ShelfAnim {
     this.active = i;
   }
 
+  /* how far out a book can sit and still clear the shelved spines, with room for the dimming backdrop between */
+  private clearance(camera: THREE.PerspectiveCamera, fwd: THREE.Vector3) {
+    let nearest = Infinity;
+    this.slots.forEach((slot, i) => {
+      for (const end of [-0.5, 0.5]) {
+        const depth = this.tmp.present.copy(slot).setY(slot.y + end * HEIGHT[i]).sub(camera.position).dot(fwd);
+        /* behind the camera: nothing to clear */
+        if (depth > 0) nearest = Math.min(nearest, depth);
+      }
+    });
+    return Math.max(nearest - DIM_GAP - 0.3, 2);
+  }
+
   step(camera: THREE.PerspectiveCamera, aspect: number, delta: number, reduced: boolean, night: boolean, pointer: THREE.Vector2, link: SceneLink) {
     const { tmp } = this;
     const dt = Math.min(delta, 1 / 30);
@@ -337,8 +375,11 @@ class ShelfAnim {
     const tanHalf = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
     const widthFrac = aspect < 1 ? 0.92 : 0.5;
     const openW = BOOK_W * 2.1;
-    const dist = Math.max(openW / (widthFrac * 2 * tanHalf * aspect), 3.4 / (0.7 * 2 * tanHalf));
+    const fit = Math.max(openW / (widthFrac * 2 * tanHalf * aspect), 3.4 / (0.7 * 2 * tanHalf));
     camera.getWorldDirection(tmp.fwd);
+    /* a narrow or zoomed-in view would fit the book behind the shelf: hold it in front, shrunk to look the same size */
+    const dist = Math.min(fit, this.clearance(camera, tmp.fwd));
+    const scale = dist / fit;
     tmp.right.set(1, 0, 0).applyQuaternion(camera.quaternion);
 
     let dimAmount = 0;
@@ -367,9 +408,10 @@ class ShelfAnim {
       tmp.present
         .copy(camera.position)
         .addScaledVector(tmp.fwd, dist)
-        .addScaledVector(tmp.right, -(BOOK_W / 2) * (1 - s3));
+        .addScaledVector(tmp.right, -(BOOK_W / 2) * scale * (1 - s3));
       tmp.pos.lerp(tmp.present, s2);
       g.position.copy(tmp.pos);
+      g.scale.setScalar(THREE.MathUtils.lerp(1, scale, s2));
       tmp.q.copy(this.shelfQ).slerp(camera.quaternion, s2);
       g.quaternion.copy(tmp.q);
       const cover = g.getObjectByName(`cover-${i}`);
@@ -387,7 +429,7 @@ class ShelfAnim {
       mat.opacity = dimAmount * 0.55;
       const live = dimAmount > 0.01;
       this.dim.visible = live;
-      this.dim.position.copy(camera.position).addScaledVector(tmp.fwd, live ? dist + 1.2 : -50);
+      this.dim.position.copy(camera.position).addScaledVector(tmp.fwd, live ? dist + DIM_GAP : -50);
       this.dim.quaternion.copy(camera.quaternion);
     }
   }

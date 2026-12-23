@@ -8,6 +8,7 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import { BOARD } from "./constants";
 import { FitModel, GAMEPAD_CROP, MODEL_URLS } from "./FitModel";
 import { InstaxCamera } from "./models";
+import { MergeStatic } from "./Performance";
 import { site } from "@/lib/content";
 import { buildBoardTextures, monitorTexture, pegboardTexture, photoTexture, type BoardTextures } from "./textures";
 
@@ -1142,22 +1143,24 @@ export function Wall({
       <Pegboard />
 
       {/* upper left: pen bin and pin tray, contact pinboard below */}
-      <PenBin x={-11.45} y={9.2} />
-      <ClearTray x={-9.15} y={9.2} fill="pins" seed={7} />
       <ContactBoard reduced={reduced} onFocusItem={onFocusItem} />
-
-      <PhotoString x0={-6.4} x1={2.4} y={11} />
       <FigureShelf />
-      <HangingPlant x={3.7} y={11.6} seed={21} />
-      <HangingPlant x={13.6} y={12.2} seed={42} drop={3.2} pot="#ece8df" />
-
       {/* upper right: gear hung like the reference board */}
       <Gamepad />
-      <Peg x={10.0} y={10.4} out={1.0} />
-      <group position={[10.0, 10.4 + 0.1, FACE + 0.75]}>
-        <Headphones />
-      </group>
-      <Keyboard />
+
+      {/* scenery that never moves, drawn as a few merged meshes */}
+      <MergeStatic>
+        <PenBin x={-11.45} y={9.2} />
+        <ClearTray x={-9.15} y={9.2} fill="pins" seed={7} />
+        <PhotoString x0={-6.4} x1={2.4} y={11} />
+        <HangingPlant x={3.7} y={11.6} seed={21} />
+        <HangingPlant x={13.6} y={12.2} seed={42} drop={3.2} pot="#ece8df" />
+        <Peg x={10.0} y={10.4} out={1.0} />
+        <group position={[10.0, 10.4 + 0.1, FACE + 0.75]}>
+          <Headphones />
+        </group>
+        <Keyboard />
+      </MergeStatic>
       <HungInstax
         printing={printing}
         reduced={reduced}
